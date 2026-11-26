@@ -3,6 +3,7 @@
 #include "veyra/ui/UiLanguage.h"
 
 #include <QDesktopServices>
+#include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -12,6 +13,7 @@
 #include <chrono>
 
 #include "veyra/Log.h"
+#include "veyra/xbox/KbmProfile.h"
 #include "veyra/xbox/StreamApi.h"
 
 namespace veyra::ui {
@@ -49,6 +51,28 @@ QString typeText(const std::string& type) {
 
 QString settingsPath() { return QString::fromStdWString((xbox::dataDirectory() / L"settings.json").wstring()); }
 
+QString pathText(const std::filesystem::path& p) { return QString::fromStdWString(p.wstring()); }
+
+// The shipped profiles (compiled in from config/xbox-kbm): copied into the profile folder when
+// missing, and refreshed in its "shipped" subfolder so an edited copy can be compared or restored.
+void installKbmProfiles(const std::filesystem::path& folder) {
+    std::error_code ec;
+    std::filesystem::create_directories(folder / L"shipped", ec);
+    if (ec) { veyra::log::warn("xbox-kbm", "cannot create the profile folder: " + ec.message()); return; }
+    const QDir shipped(QStringLiteral(":/xbox-kbm"));
+    for (const QString& name : shipped.entryList({QStringLiteral("*.json")}, QDir::Files)) {
+        QFile in(shipped.filePath(name));
+        if (!in.open(QIODevice::ReadOnly)) continue;
+        const QByteArray bytes = in.readAll();
+        const auto write = [&](const std::filesystem::path& target) {
+            QSaveFile out(pathText(target));
+            if (out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size()) out.commit();
+        };
+        write(folder / L"shipped" / name.toStdWString());
+        if (!std::filesystem::exists(folder / name.toStdWString(), ec)) write(folder / name.toStdWString());
+    }
+}
+
 } // namespace
 
 XboxModel::XboxModel(QObject* parent) : QObject(parent) {
@@ -65,6 +89,10 @@ void XboxModel::loadSettings() {
     lastName_ = o.value("lastName").toString();
     gamepad_ = o.value("gamepad").toBool(true);
     softwareDecode_ = o.value("softwareDecode").toBool(false);
+    keyboardMouse_ = o.value("keyboardMouse").toBool(false);
+    const QString profile = o.value("kbmProfile").toString();
+    // A file name inside the profile folder only.
+    if (!profile.isEmpty() && !profile.contains('/') && !profile.contains('\\') && !profile.contains(':')) kbmProfile_ = profile;
 }
 
 void XboxModel::saveSettings() const {
@@ -72,7 +100,8 @@ void XboxModel::saveSettings() const {
     std::filesystem::create_directories(xbox::dataDirectory(), ec);
     QSaveFile file(settingsPath());
     if (!file.open(QIODevice::WriteOnly)) return;
-    file.write(QJsonDocument(QJsonObject{{"lastConsole", lastId_}, {"lastName", lastName_}, {"gamepad", gamepad_}, {"softwareDecode", softwareDecode_}}).toJson());
+    file.write(QJsonDocument(QJsonObject{{"lastConsole", lastId_}, {"lastName", lastName_}, {"gamepad", gamepad_}, {"softwareDecode", softwareDecode_},
+                                         {"keyboardMouse", keyboardMouse_}, {"kbmProfile", kbmProfile_}}).toJson());
     file.commit();
 }
 
@@ -81,6 +110,8 @@ QVariantMap XboxModel::state() const {
         {"signedIn", account_->signedIn()}, {"busy", busy_}, {"status", status_}, {"code", code_},
         {"verificationUri", verificationUri_}, {"signingIn", signingIn_}, {"selected", selected_}, {"gamepad", gamepad_},
         {"streaming", streamActive_}, {"stream", stream_}, {"lastLabel", lastName_}, {"softwareDecode", softwareDecode_},
+        {"keyboardMouse", keyboardMouse_}, {"kbmProfile", kbmProfile_}, {"kbmProfiles", kbmProfiles_},
+        {"kbmFolder", pathText(kbmDirectory())},
     };
 }
 
@@ -112,8 +143,36 @@ void XboxModel::cancel() {
     if (busy_) { status_ = tr("正在取消…"); emit changed(); }
 }
 
+std::filesystem::path XboxModel::kbmDirectory() { return xbox::dataDirectory() / L"kbm"; }
+
+QString XboxModel::kbmProfilePath() const { return pathText(kbmDirectory() / kbmProfile_.toStdWString()); }
+
+void XboxModel::refreshKbmProfiles() {
+    installKbmProfiles(kbmDirectory());
+    kbmProfiles_.clear();
+    const QDir folder(pathText(kbmDirectory()));
+    for (const QString& name : folder.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
+        QFile file(folder.filePath(name));
+        QString label = name, error;
+        if (file.open(QIODevice::ReadOnly) && file.size() < 1024 * 1024) {
+            const auto loaded = xbox::kbm::parseProfile(file.readAll().toStdString());
+            if (loaded.ok) label = QString::fromStdString(loaded.profile.name) + QStringLiteral(" · ") + name;
+            else error = QString::fromStdString(loaded.error);
+        } else error = tr("无法读取");
+        if (!error.isEmpty()) label = name + QStringLiteral(" · ") + tr("有错误");
+        kbmProfiles_ << QVariantMap{{"id", name}, {"label", label}, {"error", error}};
+    }
+    emit changed();
+}
+
+void XboxModel::openKbmFolder() {
+    installKbmProfiles(kbmDirectory());
+    QDesktopServices::openUrl(QUrl::fromLocalFile(pathText(kbmDirectory())));
+}
+
 void XboxModel::load() {
     if (!loaded_) { loadSettings(); loaded_ = true; }
+    refreshKbmProfiles();   // the dialog opening picks up files added or edited since
     if (account_->signedIn() && consoles_.isEmpty()) refresh();
     emit changed();
 }
@@ -206,6 +265,15 @@ void XboxModel::select(const QString& id) {
 bool XboxModel::set(const QString& key, const QVariant& value) {
     if (key == "gamepad") { gamepad_ = value.toBool(); saveSettings(); emit changed(); return true; }
     if (key == "softwareDecode") { softwareDecode_ = value.toBool(); saveSettings(); emit changed(); return true; }
+    if (key == "keyboardMouse") { keyboardMouse_ = value.toBool(); saveSettings(); emit changed(); return true; }
+    if (key == "kbmProfile") {
+        const QString name = value.toString();
+        if (name.isEmpty() || name.contains('/') || name.contains('\\') || name.contains(':')) return false;
+        kbmProfile_ = name;
+        saveSettings();
+        emit changed();
+        return true;
+    }
     return false;
 }
 
@@ -216,8 +284,12 @@ bool XboxModel::launchConsole(const QString& id, const QString& name) {
     launch.desc.account = account_;
     launch.desc.serverId = id.toStdString();
     launch.desc.consoleName = name.toStdString();
-    launch.desc.gamepad = gamepad_;
+    // The session forwards controller input only when asked; keyboard and mouse arrive as controller input.
+    launch.desc.gamepad = gamepad_ || keyboardMouse_;
     launch.desc.softwareDecode = softwareDecode_;
+    launch.padForward = gamepad_;
+    launch.keyboardMouse = keyboardMouse_;
+    launch.kbmProfilePath = kbmProfilePath();
     launch.label = name.isEmpty() ? QStringLiteral("Xbox") : name;
     if (!launch_(std::move(launch))) { status_ = tr("无法开始串流，请查看日志。"); emit changed(); return false; }
     lastId_ = id;

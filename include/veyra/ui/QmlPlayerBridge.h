@@ -215,6 +215,13 @@ class QmlPlayerBridge : public QObject {
     Q_PROPERTY(QObject* moonlight READ moonlightModel CONSTANT)
     // Xbox home streaming (unofficial): sign-in, consoles and stream state; null without Xbox support.
     Q_PROPERTY(QObject* xbox READ xboxModel CONSTANT)
+    // Keyboard and mouse as the Xbox controller: {available, enabled, captured, profile, profileName,
+    // layer, error, warnings, padForward}. The live controller for the debug overlay is xboxKbmLive:
+    // {buttons[], lx, ly, rx, ry, lt, rt, layer, mouseX, mouseY, held} (sticks -1..1, up negative as SDL),
+    // refreshed about 30 times a second while the overlay is shown.
+    Q_PROPERTY(QVariantMap xboxKbm READ xboxKbm NOTIFY xboxKbmChanged)
+    Q_PROPERTY(QVariantMap xboxKbmLive READ xboxKbmLive NOTIFY xboxKbmLiveChanged)
+    Q_PROPERTY(bool xboxKbmOverlay READ xboxKbmOverlay WRITE setXboxKbmOverlay NOTIFY xboxKbmChanged)
     Q_PROPERTY(bool moonlightCaptured READ moonlightCaptured NOTIFY moonlightUiChanged)
     Q_PROPERTY(bool moonlightStatsVisible READ moonlightStatsVisible WRITE setMoonlightStatsVisible NOTIFY moonlightUiChanged)
 
@@ -850,6 +857,14 @@ public:
     QObject* xboxModel() const;
     Q_INVOKABLE void openXboxDialog();
     Q_INVOKABLE void xboxDisconnect();
+    QVariantMap xboxKbm() const;
+    QVariantMap xboxKbmLive() const;
+    bool xboxKbmOverlay() const;
+    void setXboxKbmOverlay(bool visible);
+    // Take (true) or give back (false) the keyboard and mouse during an Xbox stream.
+    Q_INVOKABLE void xboxKbmCapture(bool on);
+    // Read the selected profile file again (also Ctrl+Alt+Shift+R while captured).
+    Q_INVOKABLE void xboxKbmReload();
     Q_INVOKABLE void ps5Load();
     Q_INVOKABLE bool ps5Set(const QString& key, const QVariant& value);
     Q_INVOKABLE void ps5SelectProfile(const QString& id);
@@ -1533,6 +1548,8 @@ signals:
     void ps5Changed();
     void ps5ControlChanged();
     void moonlightUiChanged();
+    void xboxKbmChanged();
+    void xboxKbmLiveChanged();
     void imageBatchChanged();
     void audioDevicesChanged();
     void subtitlesChanged();
@@ -1648,6 +1665,8 @@ private:
     void tickPlaylist();
 #ifdef VEYRA_ENABLE_XBOX
     void setupXbox();
+    // Loads the current Xbox stream's keyboard-and-mouse profile (falls back to the built-in one).
+    void loadXboxKbmProfile();
 #endif
 #ifdef VEYRA_ENABLE_MOONLIGHT
     void setupMoonlight();

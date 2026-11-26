@@ -754,6 +754,43 @@ Window {
         y: root.fullscreen ? 16 : 52
         z: 90
     }
+    // Keyboard and mouse as the Xbox controller: a click on the picture takes them (again) after a
+    // release; the debug overlay and a profile reload also work while they are not captured. While
+    // captured, the capture filter sees these keys first.
+    TapHandler {
+        enabled: veyra.xbox && veyra.xbox.state.streaming === true && veyra.xboxKbm.enabled === true
+                 && veyra.xboxKbm.captured !== true && dialogs.dialog === ""
+        property bool pressOnCover: false
+        property bool pressOnPicture: false
+        onPressedChanged: if (pressed) {
+            pressOnCover = root.overVideoCover(point.scenePosition)
+            pressOnPicture = root.pictureContains(point.scenePosition)
+        }
+        onTapped: eventPoint => {
+            const p = eventPoint.position
+            if (pressOnCover || !pressOnPicture) return
+            if (root.page !== "min" && root.page !== "pro" && root.page !== "node") return
+            if (p.x < videoHost.x || p.y < videoHost.y || p.x > videoHost.x + videoHost.width
+                || p.y > videoHost.y + videoHost.height) return
+            veyra.xboxKbmCapture(true)
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Alt+Shift+D"
+        enabled: veyra.xbox && veyra.xbox.state.streaming === true
+        onActivated: veyra.xboxKbmOverlay = !veyra.xboxKbmOverlay
+    }
+    Shortcut {
+        sequence: "Ctrl+Alt+Shift+R"
+        enabled: veyra.xbox && veyra.xbox.state.streaming === true && veyra.xboxKbm.enabled === true
+        onActivated: veyra.xboxKbmReload()
+    }
+    KbmOverlay {
+        id: kbmOverlay
+        x: parent.width - width - 16
+        y: root.fullscreen ? 16 : 52
+        z: 90
+    }
     PlaylistWindow {
         id: playlistWindow
         owner: root

@@ -1,0 +1,52 @@
+{
+  "format": "veyra-xbox-kbm",
+  "version": 1,
+  "name": "Default (generic layout)",
+
+  "_about": "A starting layout for any controller game. Copy this file, rename it, and change the bindings for your game. Mouse movement is always the right stick.",
+
+  "mouse": {
+    "sensitivityX": 1.0,
+    "sensitivityY": 1.0,
+    "countsPerSecondAtFull": 4000,
+    "curve": 1.0,
+    "antiDeadzone": 0.18,
+    "outerLimit": 1.0,
+    "minimumSpeed": 0,
+    "windowMs": 12,
+    "invertY": false
+  },
+
+  "keyboard": {
+    "walkScale": 0.5,
+    "lastPressedWins": true,
+    "wheelPulseMs": 60
+  },
+
+  "layers": [
+    {
+      "name": "Base",
+      "bindings": {
+        "W": "LeftStickUp",
+        "A": "LeftStickLeft",
+        "S": "LeftStickDown",
+        "D": "LeftStickRight",
+        "Space": "A",
+        "E": "B",
+        "R": "X",
+        "F": "Y",
+        "Q": "LB",
+        "LShift": "LS",
+        "Escape": "Menu",
+        "Tab": "View",
+        "MouseLeft": "RT",
+        "MouseRight": "LT",
+        "MouseMiddle": "RS",
+        "Up": "DpadUp",
+        "Down": "DpadDown",
+        "Left": "DpadLeft",
+        "Right": "DpadRight"
+      }
+    }
+  ]
+}

@@ -6,6 +6,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <atomic>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <thread>
@@ -17,7 +18,8 @@ namespace veyra::ui {
 
 class XboxModel final : public QObject {
     Q_OBJECT
-    // {signedIn, busy, status, code, verificationUri, selected, gamepad, streaming, stream{...}, lastLabel}
+    // {signedIn, busy, status, code, verificationUri, selected, gamepad, streaming, stream{...}, lastLabel,
+    //  keyboardMouse, kbmProfile, kbmProfiles[{id, label, error}], kbmFolder}
     Q_PROPERTY(QVariantMap state READ state NOTIFY changed)
     // [{id, name, type, power, selected}]
     Q_PROPERTY(QVariantList consoles READ consoles NOTIFY changed)
@@ -25,6 +27,9 @@ public:
     struct Launch {
         source::XboxConnectDesc desc;
         QString label;
+        bool padForward = true;       // the PC's controller goes to the console
+        bool keyboardMouse = false;   // keyboard and mouse as a controller
+        QString kbmProfilePath;       // the profile file to load (empty: the built-in default)
     };
     using LaunchFn = std::function<bool(Launch)>;
 
@@ -47,6 +52,13 @@ public:
     Q_INVOKABLE bool connectStream();
     Q_INVOKABLE bool resumeLast();
     Q_INVOKABLE bool set(const QString& key, const QVariant& value);
+    // Keyboard and mouse profiles: rescan the folder, open it in Explorer.
+    Q_INVOKABLE void refreshKbmProfiles();
+    Q_INVOKABLE void openKbmFolder();
+    // %LOCALAPPDATA%\Veyra\xbox\kbm. The shipped profiles are copied in when missing (never over an
+    // edited file); fresh copies of them are always kept in its "shipped" subfolder.
+    static std::filesystem::path kbmDirectory();
+    QString kbmProfilePath() const;
 
     QString lastLabel() const { return lastName_; }
 
@@ -66,6 +78,9 @@ private:
     QVariantList consoles_;
     QString selected_, status_, code_, verificationUri_, lastId_, lastName_;
     bool busy_ = false, gamepad_ = true, softwareDecode_ = false, loaded_ = false, streamActive_ = false, signingIn_ = false;
+    bool keyboardMouse_ = false;
+    QString kbmProfile_ = QStringLiteral("gta6.json");
+    QVariantList kbmProfiles_;
     QVariantMap stream_;
     std::atomic<bool> cancel_{false};
     std::jthread worker_;

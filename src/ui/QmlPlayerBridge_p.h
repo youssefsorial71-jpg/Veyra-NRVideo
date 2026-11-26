@@ -77,7 +77,9 @@
 #include "veyra/source/CaptureFrameRate.h"
 #include "veyra/source/MagewellCapture.h"
 #include "CapturePreferenceStore.h"
-#ifdef VEYRA_ENABLE_REMOTEPLAY
+// The SDL pad reader serves PS5 Remote Play and Xbox streaming; an Xbox-only build has it too.
+#if defined(VEYRA_ENABLE_REMOTEPLAY) || defined(VEYRA_ENABLE_XBOX)
+#define VEYRA_HAS_PAD_READER 1
 // SDL3-static's system libraries (see CMakeLists: kept off the link line).
 #pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "imm32.lib")
@@ -85,12 +87,17 @@
 #pragma comment(lib, "setupapi.lib")
 #pragma comment(lib, "dinput8.lib")
 #include "veyra/remoteplay/ControllerInput.h"
+#endif
+#ifdef VEYRA_ENABLE_REMOTEPLAY
 #include "veyra/remoteplay/Discovery.h"
 #include "veyra/remoteplay/ProfileStore.h"
 #include "veyra/source/RemotePlaySource.h"
 #endif
 #ifdef VEYRA_ENABLE_XBOX
+#include "veyra/ui/XboxInputCapture.h"
 #include "veyra/ui/XboxModel.h"
+#include "veyra/xbox/KbmMapper.h"
+#include "veyra/xbox/KbmProfile.h"
 #endif
 #ifdef VEYRA_ENABLE_MOONLIGHT
 #include "veyra/ui/MoonlightInputCapture.h"
@@ -500,7 +507,7 @@ struct QmlPlayerBridge::Impl {
     QString ps5ControlNoticed;               // state the last notice was shown for
     int ps5ControlTicks = 0;
     bool ps5ControlNoPair = false;           // switched on without a pairing; cleared once pairings exist
-#ifdef VEYRA_ENABLE_REMOTEPLAY
+#ifdef VEYRA_HAS_PAD_READER
     remoteplay::ControllerInput controller;
     // One SDL pad reader shared by PS5 stream, PS5 手柄控制, PC and Xbox streaming.
     // Each user acquires it and only the last release stops it, so the timer of a
@@ -998,6 +1005,19 @@ struct QmlPlayerBridge::Impl {
     QTimer* xboxTimer = nullptr;
     bool xboxWasActive = false;
     int xboxStatsTicks = 0;
+    // Keyboard and mouse as the controller. The mapper and the capture live on the UI thread with
+    // the 4 ms input timer that reads them; nothing else touches them.
+    xbox::kbm::Mapper xboxKbm;
+    std::unique_ptr<ui::XboxInputCapture> xboxCapture;
+    bool xboxKbmEnabled = false;       // this stream uses keyboard and mouse
+    bool xboxPadForward = true;        // this stream forwards the PC's pad
+    bool xboxKbmWantCapture = false;   // take the keyboard and mouse once the picture is up
+    bool xboxKbmOverlay = false;
+    QString xboxKbmProfilePath, xboxKbmError;
+    QStringList xboxKbmWarnings;
+    int xboxKbmLiveTicks = 0;
+    QString xboxKbmLayerShown;
+    remoteplay::ControllerState xboxKbmLastSent;   // what the timer last handed the session (overlay)
     std::unique_ptr<ui::XboxModel> xbox;   // last: joins its worker first
 #endif
 

@@ -139,6 +139,36 @@ DialogLayer {
             VSwitch { objectName: "xbox-gamepad"; checked: xbDialog.st.gamepad !== false; onToggled: checked => xbDialog.xb.set("gamepad", checked) }
         }
         VRow {
+            label: qsTr("键盘鼠标")
+            hint: qsTr("把电脑的键盘和鼠标当作主机上的手柄，游戏本身不需要支持键鼠。开始串流后点击画面捕获，Ctrl+Alt+Shift+Z 释放")
+            VSwitch { objectName: "xbox-kbm"; checked: xbDialog.st.keyboardMouse === true; onToggled: checked => xbDialog.xb.set("keyboardMouse", checked) }
+        }
+        VRow {
+            id: kbmProfileRow
+            visible: xbDialog.st.keyboardMouse === true
+            readonly property var profiles: xbDialog.st.kbmProfiles || []
+            readonly property var current: profiles.find(p => p.id === xbDialog.st.kbmProfile) || null
+            label: qsTr("按键方案")
+            hint: current && (current.error || "").length > 0 ? qsTr("这个方案有错误，串流时会改用内置默认方案：") + current.error
+                : current ? qsTr("方案是文本文件，可用记事本修改；串流中保存后按 Ctrl+Alt+Shift+R 重新载入")
+                : qsTr("找不到所选方案，串流时会使用内置默认方案")
+            hintColor: current && (current.error || "").length > 0 ? Theme.warn : Theme.t3
+            VSelect {
+                objectName: "xbox-kbm-profile"
+                implicitWidth: 260
+                title: qsTr("按键方案")
+                options: kbmProfileRow.profiles
+                value: kbmProfileRow.current ? kbmProfileRow.current.label : (xbDialog.st.kbmProfile || "")
+                onPicked: id => xbDialog.xb.set("kbmProfile", id)
+            }
+        }
+        VRow {
+            visible: xbDialog.st.keyboardMouse === true
+            label: qsTr("方案文件夹")
+            hint: qsTr("原始方案保存在其中的 shipped 文件夹，改坏了可以复制回来")
+            VButton { objectName: "xbox-kbm-folder"; text: qsTr("打开文件夹"); ghost: true; onClicked: xbDialog.xb.openKbmFolder() }
+        }
+        VRow {
             label: qsTr("软件视频解码")
             hint: qsTr("兼容选项：画面出现持续花屏时尝试开启，断开后重新连接生效。可能增加 CPU 占用和延迟；超分和补帧仍使用 GPU。")
             VSwitch { objectName: "xbox-software-decode"; checked: xbDialog.st.softwareDecode === true; onToggled: checked => xbDialog.xb.set("softwareDecode", checked) }

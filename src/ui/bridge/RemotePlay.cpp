@@ -78,11 +78,149 @@ void QmlPlayerBridge::xboxDisconnect() {
 #endif
 }
 
+// --- Keyboard and mouse as the Xbox controller ------------------------------------------------------
+#ifdef VEYRA_ENABLE_XBOX
+// Loads the stream's profile into the mapper. A missing or broken file falls back to the built-in
+// layout and says why, so a typo never leaves the player without controls.
+void QmlPlayerBridge::loadXboxKbmProfile() {
+    auto& i = *impl_;
+    i.xboxKbmError.clear();
+    i.xboxKbmWarnings.clear();
+    xbox::kbm::Profile profile = xbox::kbm::defaultProfile();
+    if (!i.xboxKbmProfilePath.isEmpty()) {
+        QFile file(i.xboxKbmProfilePath);
+        if (!file.open(QIODevice::ReadOnly) || file.size() > 1024 * 1024) {
+            i.xboxKbmError = tr("找不到按键方案 %1，已改用内置默认方案。").arg(i.xboxKbmProfilePath);
+        } else {
+            auto loaded = xbox::kbm::parseProfile(file.readAll().toStdString());
+            if (loaded.ok) {
+                profile = std::move(loaded.profile);
+                for (const auto& w : loaded.warnings) i.xboxKbmWarnings << QString::fromStdString(w);
+            } else {
+                i.xboxKbmError = tr("按键方案有错误，已改用内置默认方案：%1").arg(QString::fromStdString(loaded.error));
+            }
+        }
+    }
+    i.xboxKbm.setProfile(std::move(profile));
+    i.xboxKbmLayerShown = QString::fromStdString(i.xboxKbm.activeLayerName());
+    veyra::log::info("xbox-kbm", "profile \"" + i.xboxKbm.profile().name + "\" layers=" + std::to_string(i.xboxKbm.profile().layerNames.size()) +
+                     " bindings=" + std::to_string(i.xboxKbm.profile().bindings.size()) +
+                     (i.xboxKbmError.isEmpty() ? std::string() : " error: " + i.xboxKbmError.toStdString()));
+    for (const auto& w : i.xboxKbmWarnings) veyra::log::warn("xbox-kbm", "profile: " + w.toStdString());
+}
+#endif
+
+QVariantMap QmlPlayerBridge::xboxKbm() const {
+#ifdef VEYRA_ENABLE_XBOX
+    const auto& i = *impl_;
+    return QVariantMap{
+        {"available", true}, {"enabled", i.xboxKbmEnabled}, {"padForward", i.xboxPadForward},
+        {"captured", i.xboxCapture && i.xboxCapture->captured()},
+        {"profile", i.xboxKbmProfilePath}, {"profileName", QString::fromStdString(i.xboxKbm.profile().name)},
+        {"layer", QString::fromStdString(i.xboxKbm.activeLayerName())},
+        {"error", i.xboxKbmError}, {"warnings", i.xboxKbmWarnings},
+    };
+#else
+    return QVariantMap{{"available", false}};
+#endif
+}
+
+QVariantMap QmlPlayerBridge::xboxKbmLive() const {
+#ifdef VEYRA_ENABLE_XBOX
+    const auto& i = *impl_;
+    const auto& s = i.xboxKbmLastSent;
+    using CS = remoteplay::ControllerState;
+    static constexpr std::pair<uint32_t, const char*> names[] = {
+        {CS::Cross, "A"}, {CS::Circle, "B"}, {CS::Square, "X"}, {CS::Triangle, "Y"},
+        {CS::L1, "LB"}, {CS::R1, "RB"}, {CS::L3, "LS"}, {CS::R3, "RS"},
+        {CS::Share, "View"}, {CS::Options, "Menu"}, {CS::PS, "Xbox"},
+        {CS::Up, "D-Up"}, {CS::Down, "D-Down"}, {CS::Left, "D-Left"}, {CS::Right, "D-Right"},
+    };
+    QStringList buttons;
+    for (const auto& [bit, name] : names) if (s.buttons & bit) buttons << QString::fromLatin1(name);
+    return QVariantMap{
+        {"active", s.inputActive}, {"buttons", buttons},
+        {"lx", s.leftX / 32767.0}, {"ly", s.leftY / 32767.0}, {"rx", s.rightX / 32767.0}, {"ry", s.rightY / 32767.0},
+        {"lt", s.l2 / 255.0}, {"rt", s.r2 / 255.0},
+        {"layer", QString::fromStdString(i.xboxKbm.activeLayerName())},
+        {"mouseX", i.xboxKbm.lastMouseSpeedX()}, {"mouseY", i.xboxKbm.lastMouseSpeedY()},
+        {"captured", i.xboxCapture && i.xboxCapture->captured()},
+    };
+#else
+    return {};
+#endif
+}
+
+bool QmlPlayerBridge::xboxKbmOverlay() const {
+#ifdef VEYRA_ENABLE_XBOX
+    return impl_->xboxKbmOverlay;
+#else
+    return false;
+#endif
+}
+
+void QmlPlayerBridge::setXboxKbmOverlay(bool visible) {
+#ifdef VEYRA_ENABLE_XBOX
+    if (impl_->xboxKbmOverlay == visible) return;
+    impl_->xboxKbmOverlay = visible;
+    emit xboxKbmChanged();
+    emit xboxKbmLiveChanged();
+#else
+    (void)visible;
+#endif
+}
+
+void QmlPlayerBridge::xboxKbmCapture(bool on) {
+#ifdef VEYRA_ENABLE_XBOX
+    auto& i = *impl_;
+    if (!i.xboxCapture) return;
+    if (!on) {
+        i.xboxKbmWantCapture = false;
+        i.xboxCapture->capture(false);
+        return;
+    }
+    if (!i.snapshot.xboxActive || !i.xboxKbmEnabled || !i.videoWindow) return;
+    i.xboxCapture->setWindow(GetAncestor(i.videoWindow, GA_ROOT));
+    // The tick keeps trying until the window is in the foreground (right after connecting it may not be yet).
+    i.xboxKbmWantCapture = !i.xboxCapture->capture(true);
+#else
+    (void)on;
+#endif
+}
+
+void QmlPlayerBridge::xboxKbmReload() {
+#ifdef VEYRA_ENABLE_XBOX
+    auto& i = *impl_;
+    if (i.xbox) i.xboxKbmProfilePath = i.xbox->kbmProfilePath();
+    loadXboxKbmProfile();
+    emit xboxKbmChanged();
+    if (!i.xboxKbmError.isEmpty()) emit notice(i.xboxKbmError, true);
+    else emit notice(tr("按键方案已重新载入：%1").arg(QString::fromStdString(i.xboxKbm.profile().name)), false);
+#endif
+}
+
 #ifdef VEYRA_ENABLE_XBOX
 void QmlPlayerBridge::setupXbox() {
     auto& i = *impl_;
     i.xbox = std::make_unique<ui::XboxModel>();
     connect(i.xbox.get(), &ui::XboxModel::notice, this, &QmlPlayerBridge::notice);
+    i.xboxCapture = std::make_unique<ui::XboxInputCapture>(i.xboxKbm);
+    auto* capture = i.xboxCapture.get();
+    connect(capture, &ui::XboxInputCapture::capturedChanged, this, [this](bool) { emit xboxKbmChanged(); });
+    connect(capture, &ui::XboxInputCapture::releaseRequested, this, [this] {
+        impl_->xboxKbmWantCapture = false;
+        emit notice(tr("已释放键盘和鼠标（点击画面重新捕获）"), false);
+    });
+    connect(capture, &ui::XboxInputCapture::quitRequested, this, [this] { xboxDisconnect(); });
+    connect(capture, &ui::XboxInputCapture::statsRequested, this, [this] { setMoonlightStatsVisible(!moonlightStatsVisible()); });
+    connect(capture, &ui::XboxInputCapture::overlayRequested, this, [this] { setXboxKbmOverlay(!impl_->xboxKbmOverlay); });
+    connect(capture, &ui::XboxInputCapture::reloadRequested, this, [this] { xboxKbmReload(); });
+    connect(capture, &ui::XboxInputCapture::disableRequested, this, [this] {
+        impl_->xboxKbmEnabled = false;
+        impl_->xboxKbmWantCapture = false;
+        emit xboxKbmChanged();
+        emit notice(tr("本次串流已关闭键盘鼠标，手柄照常可用"), false);
+    });
     i.xbox->setLaunchHandler([this](ui::XboxModel::Launch launch) -> bool {
         auto& j = *impl_;
         if (!j.videoWindow) return false;
@@ -93,29 +231,62 @@ void QmlPlayerBridge::setupXbox() {
         j.sourceLabel = L"Xbox · " + launch.label.toStdWString();
         j.resumeSession = 0;
         j.screenFillActive = false;
-        const bool pad = launch.desc.gamepad;
+        const bool pad = launch.padForward;
+        const bool kbm = launch.keyboardMouse;
+        const QString profilePath = launch.kbmProfilePath;
         const QString label = launch.label;
         auto request = std::make_shared<source::XboxConnectDesc>(std::move(launch.desc));
-        openAfterLivePage(tr("正在连接 Xbox · %1").arg(label), [this, request, pad] {
+        openAfterLivePage(tr("正在连接 Xbox · %1").arg(label), [this, request, pad, kbm, profilePath] {
             auto& k = *impl_;
             if (k.preOpen) k.preOpen();
             k.engine.previewView({});
             k.engine.openXbox(k.videoWindow, std::move(*request), k.options);
             k.openingSessionId = k.engine.snapshot().sessionId;
             refreshSubtitles({});
-#ifdef VEYRA_ENABLE_REMOTEPLAY
-            // The pad is polled on the UI thread at 250 Hz; the session sends changes and a 33 ms heartbeat.
-            if (pad) {
-                if (!k.acquirePad(Impl::PadXbox)) veyra::log::warn("xbox-input", "SDL gamepad initialization failed");
+            k.xboxPadForward = pad;
+            k.xboxKbmEnabled = kbm;
+            k.xboxKbmProfilePath = profilePath;
+            k.xboxKbmLastSent = {};
+            if (kbm) {
+                loadXboxKbmProfile();
+                if (!k.xboxKbmError.isEmpty()) emit notice(k.xboxKbmError, true);
+                k.xboxKbmWantCapture = true;   // taken by tickXbox once the picture is up
+            } else {
+                k.xboxKbmWantCapture = false;
+                k.xboxCapture->capture(false);
+            }
+            emit xboxKbmChanged();
+#ifdef VEYRA_HAS_PAD_READER
+            // Polled on the UI thread at 250 Hz: the pad (when forwarded) and the keyboard and mouse
+            // (when captured) become one controller; the session sends changes and a 33 ms heartbeat.
+            if (pad || kbm) {
+                if (pad) { if (!k.acquirePad(Impl::PadXbox)) veyra::log::warn("xbox-input", "SDL gamepad initialization failed"); }
+                else k.releasePad(Impl::PadXbox);
                 if (!k.xboxTimer) {
                     k.xboxTimer = new QTimer(this);
                     k.xboxTimer->setTimerType(Qt::PreciseTimer);
                     connect(k.xboxTimer, &QTimer::timeout, this, [this] {
                         auto& m = *impl_;
-                        if (!m.snapshot.xboxActive) { m.releasePad(Impl::PadXbox); m.xboxTimer->stop(); return; }
+                        if (!m.snapshot.xboxActive) {
+                            m.xboxKbmWantCapture = false;
+                            if (m.xboxCapture) m.xboxCapture->capture(false);
+                            m.releasePad(Impl::PadXbox);
+                            m.xboxTimer->stop();
+                            return;
+                        }
                         const bool focused = QGuiApplication::focusWindow() != nullptr;
-                        m.engine.xboxController(m.controller.poll(focused));
-                        m.controller.feedback(m.engine.xboxFeedback(), focused);
+                        remoteplay::ControllerState state;
+                        if (m.xboxPadForward) state = m.controller.poll(focused);
+                        if (m.xboxKbmEnabled && m.xboxCapture && m.xboxCapture->captured())
+                            state = xbox::kbm::merge(state, m.xboxKbm.state(ui::XboxInputCapture::nowUs()));
+                        m.engine.xboxController(state);
+                        if (m.xboxPadForward) m.controller.feedback(m.engine.xboxFeedback(), focused);
+                        m.xboxKbmLastSent = state;
+                        if (m.xboxKbmEnabled) {
+                            const QString layer = QString::fromStdString(m.xboxKbm.activeLayerName());
+                            if (layer != m.xboxKbmLayerShown) { m.xboxKbmLayerShown = layer; emit xboxKbmChanged(); }
+                        }
+                        if (m.xboxKbmOverlay && ++m.xboxKbmLiveTicks >= 8) { m.xboxKbmLiveTicks = 0; emit xboxKbmLiveChanged(); }
                     });
                 }
                 k.xboxTimer->start(4);
@@ -139,11 +310,20 @@ void QmlPlayerBridge::tickXbox() {
     const bool active = s.xboxActive;
     if (active != i.xboxWasActive) {
         i.xboxWasActive = active;
+        if (!active) {
+            i.xboxKbmWantCapture = false;
+            if (i.xboxCapture) i.xboxCapture->capture(false);
+            i.xboxKbm.releaseAll();
+            i.xboxKbmLastSent = {};
+            emit xboxKbmChanged();
+        }
         i.xbox->updateStream(active, s.xbox);
     } else if (active && ++i.xboxStatsTicks >= 15) {
         i.xboxStatsTicks = 0;
         i.xbox->updateStream(true, s.xbox);
     }
+    // Take the keyboard and mouse as soon as the picture is up (and keep trying until the window is in front).
+    if (active && i.xboxKbmEnabled && i.xboxKbmWantCapture && s.xbox.state == source::XboxStats::State::Streaming) xboxKbmCapture(true);
 }
 #else
 void QmlPlayerBridge::tickXbox() {}
@@ -208,7 +388,7 @@ void QmlPlayerBridge::setupMoonlight() {
             k.engine.openMoonlight(k.videoWindow, std::move(*request), k.options);
             k.openingSessionId = k.engine.snapshot().sessionId;
             refreshSubtitles({});
-#ifdef VEYRA_ENABLE_REMOTEPLAY
+#ifdef VEYRA_HAS_PAD_READER
             // The pad is polled on the UI thread at 250 Hz and sent only when it changes.
             if (pad) {
                 if (!k.acquirePad(Impl::PadMoonlight)) veyra::log::warn("moonlight-input", "SDL gamepad initialization failed");

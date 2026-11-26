@@ -1490,6 +1490,8 @@ if(VEYRA_BUILD_QML_UI AND Qt6_FOUND)
       target_compile_definitions(veyra_xbox_model PUBLIC VEYRA_ENABLE_XBOX=1 PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
       target_link_libraries(veyra_xbox_model PUBLIC veyra_xbox_protocol veyra_base veyra_ui_i18n Qt6::Core Qt6::Gui)
       target_link_libraries(veyra_qml_bridge PUBLIC veyra_xbox_model)
+      # Keyboard and mouse as the Xbox controller (capture; the translation is in veyra_xbox_protocol).
+      target_sources(veyra_qml_bridge PRIVATE src/ui/XboxInputCapture.cpp include/veyra/ui/XboxInputCapture.h)
     endif()
 
     add_executable(veyra_moonlight_model_tests tests/moonlight/ModelTests.cpp)
@@ -1591,6 +1593,11 @@ if(VEYRA_BUILD_QML_UI AND Qt6_FOUND)
   # Interface translations (设置 → 界面语言): one catalog, compiled in so a package
   # cannot ship without it. scripts/i18n/ builds it from the source strings.
   qt_add_resources(veyra_qml_ui "veyra_i18n" PREFIX "/i18n" BASE "${CMAKE_CURRENT_SOURCE_DIR}/i18n" FILES i18n/catalog.json)
+  if(VEYRA_ENABLE_XBOX)
+    # Keyboard-and-mouse profiles, copied into %LOCALAPPDATA%\Veyra\xbox\kbm on first use.
+    qt_add_resources(veyra_qml_ui "veyra_xbox_kbm" PREFIX "/xbox-kbm" BASE "${CMAKE_CURRENT_SOURCE_DIR}/config/xbox-kbm"
+      FILES config/xbox-kbm/gta6.json config/xbox-kbm/default.json)
+  endif()
   set(VEYRA_VB_CABLE_PACKAGE "" CACHE FILEPATH "Original VB-Audio Pack46 ZIP to include for optional offline installation")
   if(VEYRA_VB_CABLE_PACKAGE)
     file(SHA256 "${VEYRA_VB_CABLE_PACKAGE}" veyra_vb_cable_sha256)
@@ -2047,6 +2054,15 @@ target_link_options(veyra_hdr_tuning_tests PRIVATE /STACK:33554432)
     target_compile_features(veyra_remoteplay_profile_tests PRIVATE cxx_std_20)
     target_compile_definitions(veyra_remoteplay_profile_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_link_libraries(veyra_remoteplay_profile_tests PRIVATE veyra_remoteplay_chiaki)
+  endif()
+  # Xbox streaming without PS5 Remote Play: the SDL pad reader alone (it needs only SDL and the clock
+  # helper), for the Xbox input timer that turns the PC's pad, keyboard and mouse into the console's
+  # controller. With Remote Play on, the block above already provides it.
+  if(VEYRA_ENABLE_XBOX AND NOT VEYRA_ENABLE_REMOTEPLAY AND TARGET veyra_qml_bridge)
+    find_package(SDL3 3.4.14 EXACT CONFIG REQUIRED)
+    target_sources(veyra_qml_bridge PRIVATE src/remoteplay/ControllerInput.cpp src/remoteplay/Validation.cpp)
+    target_link_libraries(veyra_qml_bridge PUBLIC $<TARGET_LINKER_FILE:SDL3::SDL3-static>)
+    target_link_libraries(veyra_qml_bridge PRIVATE SDL3::Headers)
   endif()
 
   # matrix executes through the shared product libraries only.

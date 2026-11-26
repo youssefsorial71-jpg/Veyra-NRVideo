@@ -67,6 +67,14 @@ Rectangle {
             font.pixelSize: 11
         }
         Text {
+            visible: hud.xboxOn && veyra.xboxKbm.enabled === true
+            text: (veyra.xboxKbm.captured ? qsTr("键盘鼠标 → 手柄 · 已捕获 · Ctrl+Alt+Shift+Z 释放") : qsTr("键盘鼠标 → 手柄 · 未捕获 · 点击画面捕获"))
+                + " · " + qsTr("层：%1").arg(veyra.xboxKbm.layer || "") + " · " + qsTr("Ctrl+Alt+Shift+D 手柄状态")
+            color: veyra.xboxKbm.captured ? Theme.ok : Theme.t3
+            font.family: Theme.fontUi
+            font.pixelSize: 11
+        }
+        Text {
             text: hud.xboxOn ? qsTr("Ctrl+Alt+Shift+S 隐藏") :
                   veyra.moonlightCaptured ? qsTr("键盘鼠标已交给主机 · Ctrl+Alt+Shift+Z 释放 · +Q 断开") : qsTr("键盘鼠标未捕获 · 点击画面捕获")
             color: !hud.xboxOn && veyra.moonlightCaptured ? Theme.ok : Theme.t3

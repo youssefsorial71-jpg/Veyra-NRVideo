@@ -1,0 +1,249 @@
+name: Xbox keyboard-and-mouse build
+# Builds veyra_qml_ui.exe with Xbox streaming, PC (Moonlight) streaming and keyboard-and-mouse-as-
+# controller on a clean GitHub-hosted runner. PS5 Remote Play is left out (its patched chiaki-ng tree and
+# its eight native dependencies are not needed for Xbox). Everything else follows windows-build.yml:
+# pinned SDK headers, Qt 6.8.3, FFmpeg 9.0.1 built by vcpkg with the repository's patches.
+#
+# Added to the upstream recipe:
+#   vcpkg (x64-windows-static, the static CRT the project uses): libdatachannel[srtp], opus, nlohmann-json,
+#   openssl, sdl3 (3.4.14 at this baseline, as the pad reader requires)
+#   moonlight-common-c at the commit pinned in scripts/moonlight/dependency-lock.json (with submodules)
+#
+# Output: an artifact "veyra-xbox-kbm" with a portable ZIP (no proprietary GPU runtimes; see the
+# XBOX-KBM-README.txt inside for using it with the official release's runtimes) and SHA256SUMS.txt.
+# The keyboard-and-mouse tests run first; a failure stops the build.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['xbox-kbm', 'xbox-kbm-*']
+permissions:
+  contents: read
+concurrency:
+  group: xbox-kbm-build-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  VCPKG_COMMIT: 30ef65cad98f08e7197c9a1656fbd871bcb72f2d   # = vcpkg.json builtin-baseline
+  QT_VERSION: '6.8.3'
+  CARGO_C_VERSION: '0.10.26'
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 330
+    defaults:
+      run:
+        shell: pwsh -NoProfile -Command "$ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true; . '{0}'"
+    steps:
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+        with:
+          persist-credentials: false
+
+      - name: Stage pinned SDK headers and import libraries
+        run: |
+          if (Test-Path third_party_local) { throw 'third_party_local must not be tracked in Git' }
+          scripts/ci/fetch-sdks.ps1 -VeyraRoot . -WorkRoot C:\sdk-src -ManifestOut C:\sdk-manifest.json
+
+      - name: Fetch moonlight-common-c at the pinned commit
+        run: |
+          $lock = Get-Content scripts/moonlight/dependency-lock.json -Raw | ConvertFrom-Json
+          $repo = $lock.moonlight_common_c.repository
+          $commit = $lock.moonlight_common_c.commit
+          git init -q C:\deps\moonlight-common-c
+          git -C C:\deps\moonlight-common-c remote add origin $repo
+          git -C C:\deps\moonlight-common-c fetch -q --depth 1 origin $commit
+          git -C C:\deps\moonlight-common-c -c advice.detachedHead=false checkout -q FETCH_HEAD
+          git -C C:\deps\moonlight-common-c submodule update -q --init --recursive --depth 1
+          $head = (git -C C:\deps\moonlight-common-c rev-parse HEAD).Trim()
+          if ($head -ne $commit) { throw "moonlight-common-c pin mismatch: $head" }
+          git -C C:\deps\moonlight-common-c submodule status --recursive | Write-Host
+
+      - name: Install Qt ${{ env.QT_VERSION }}
+        uses: jurplel/install-qt-action@d325aaf2a8baeeda41ad0b5d39f84a6af9bcf005 # v4.3.0
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: win64_msvc2022_64
+          cache: false
+
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Restore cargo-c
+        id: cargo-c-cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~\.cargo\bin\cargo-c*
+          key: cargo-c-${{ env.CARGO_C_VERSION }}-v1
+
+      - name: Build libdovi 3.4.0 from source
+        run: |
+          if ('${{ steps.cargo-c-cache.outputs.cache-hit }}' -ne 'true') {
+            cargo install cargo-c --version $env:CARGO_C_VERSION --locked
+          }
+          Push-Location (Join-Path $env:DOVI_SOURCE 'dolby_vision')
+          cargo cinstall --release --locked --prefix C:\dovi --library-type cdylib
+          Pop-Location
+          if (-not (Test-Path C:\dovi\lib\dovi.lib) -and (Test-Path C:\dovi\lib\dovi.dll.lib)) {
+            Copy-Item C:\dovi\lib\dovi.dll.lib C:\dovi\lib\dovi.lib
+          }
+          if (-not (Test-Path C:\dovi\include\libdovi\rpu_parser.h)) { throw 'libdovi header missing' }
+
+      - name: Save cargo-c
+        if: steps.cargo-c-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~\.cargo\bin\cargo-c*
+          key: cargo-c-${{ env.CARGO_C_VERSION }}-v1
+
+      - name: Fetch vcpkg at the builtin-baseline and prepare the patched FFmpeg port
+        run: |
+          git init -q C:\v
+          git -C C:\v remote add origin https://github.com/microsoft/vcpkg.git
+          git -C C:\v fetch -q --depth 1 origin $env:VCPKG_COMMIT
+          git -C C:\v -c advice.detachedHead=false checkout -q FETCH_HEAD
+          C:\v\bootstrap-vcpkg.bat -disableMetrics
+          python scripts/ci/make-ffmpeg-overlay.py C:\v . C:\vcpkg-overlay
+          $all = (Get-ChildItem C:\vcpkg-overlay -Recurse -File | Get-FileHash | ForEach-Object Hash) -join ''
+          "OVERLAY_HASH=$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($all))))" >> $env:GITHUB_ENV
+
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: C:\vcache
+          key: vcpkg-xbox-${{ env.VCPKG_COMMIT }}-${{ env.OVERLAY_HASH }}-v1
+          restore-keys: |
+            vcpkg-${{ env.VCPKG_COMMIT }}-${{ env.OVERLAY_HASH }}-
+
+      - name: Build FFmpeg, libass and the Xbox streaming dependencies
+        env:
+          VCPKG_BINARY_SOURCES: clear;files,C:\vcache,readwrite
+          VCPKG_DISABLE_METRICS: '1'
+        run: |
+          New-Item -ItemType Directory -Force C:\vcache | Out-Null
+          # --classic: vcpkg.json in the repo root would otherwise force manifest mode.
+          C:\v\vcpkg.exe install --classic --overlay-ports=C:\vcpkg-overlay --clean-after-build `
+            'ffmpeg[core,avcodec,avformat,avfilter,swresample,swscale,dav1d,zlib]:x64-windows' `
+            'libass:x64-windows-static' `
+            'libdatachannel[srtp]:x64-windows-static' `
+            'opus:x64-windows-static' `
+            'nlohmann-json:x64-windows-static' `
+            'openssl:x64-windows-static' `
+            'sdl3:x64-windows-static'
+          $list = C:\v\vcpkg.exe list --classic
+          $list | Set-Content -Encoding utf8 C:\vcpkg-list.txt
+          $list | Write-Host
+          foreach ($p in 'ffmpeg:x64-windows', 'libdatachannel:x64-windows-static', 'sdl3:x64-windows-static', 'opus:x64-windows-static') {
+            if (-not ($list -match "^$([regex]::Escape($p))")) { throw "$p not installed" }
+          }
+          if (-not ($list -match '^sdl3:x64-windows-static\s+3\.4\.14')) { throw 'sdl3 is not 3.4.14 (the pad reader asks for exactly that version)' }
+
+      - name: Save vcpkg binary cache
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: C:\vcache
+          key: vcpkg-xbox-${{ env.VCPKG_COMMIT }}-${{ env.OVERLAY_HASH }}-v1
+
+      - name: Configure (preset x64-release, Xbox + PC streaming, no PS5)
+        run: |
+          $static = 'C:/v/installed/x64-windows-static'
+          cmake --preset x64-release -B C:\b `
+            -DVEYRA_BUILD_QML_UI=ON `
+            -DVEYRA_ENABLE_XBOX=ON `
+            -DVEYRA_ENABLE_MOONLIGHT=ON `
+            -DVEYRA_ENABLE_REMOTEPLAY=OFF `
+            -DVEYRA_MOONLIGHT_SOURCE_DIR=C:/deps/moonlight-common-c `
+            -DVEYRA_ENABLE_EXPERIMENTAL_DLSSNR=ON `
+            "-DVEYRA_DLSS_SDK_ROOT=$((Resolve-Path third_party_local/nvidia/DLSS_SDK_310.7.0).Path)" `
+            -DVEYRA_FFMPEG_ROOT=C:/v/installed/x64-windows `
+            -DVEYRA_LIBASS_ROOT=C:/v/installed/x64-windows-static `
+            -DVEYRA_LIBDOVI_ROOT=C:/dovi `
+            "-DOPENSSL_ROOT_DIR=$static" `
+            -DOPENSSL_USE_STATIC_LIBS=TRUE `
+            -DOPENSSL_MSVC_STATIC_RT=TRUE `
+            "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR;$static"
+
+      - name: Build and run the keyboard-and-mouse tests
+        run: |
+          cmake --build C:\b --parallel --target veyra_xbox_kbm_tests
+          & C:\b\veyra_xbox_kbm_tests.exe config\xbox-kbm\gta6.json config\xbox-kbm\default.json
+
+      - name: Build and run the Xbox protocol tests (loopback WebRTC, no console)
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          cmake --build C:\b --parallel --target veyra_xbox_tests
+          & C:\b\veyra_xbox_tests.exe
+
+      - name: Build veyra_qml_ui and shaders
+        run: |
+          cmake --build C:\b --parallel --target veyra_qml_ui
+          $shaders = ninja -C C:\b -t targets all | ForEach-Object { ($_ -split ':')[0] } | Where-Object { $_ -match '^veyra_shader_' } | Sort-Object -Unique
+          if ($shaders) { cmake --build C:\b --parallel --target @shaders }
+
+      - name: Stage portable package
+        run: |
+          $name = "Veyra-xbox-kbm-$($env:GITHUB_SHA.Substring(0, 10))-win64"
+          $stage = "C:\out\$name"
+          New-Item -ItemType Directory -Force $stage, "$stage\qml", "$stage\licenses", "$stage\xbox-kbm-profiles" | Out-Null
+          Copy-Item C:\b\veyra_qml_ui.exe $stage
+          Copy-Item C:\b\qml\Veyra "$stage\qml\Veyra" -Recurse
+          $shaderRoot = (Resolve-Path C:\b\shaders).Path
+          Get-ChildItem $shaderRoot -Recurse -Filter *.dxil | ForEach-Object {
+            $dst = Join-Path "$stage\shaders" $_.FullName.Substring($shaderRoot.Length + 1)
+            New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
+            Copy-Item $_.FullName $dst
+          }
+          Copy-Item C:\v\installed\x64-windows\bin\*.dll $stage
+          Copy-Item C:\dovi\bin\*.dll $stage
+          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --qmldir qml --no-translations `
+            --skip-plugin-types qmltooling,generic "$stage\veyra_qml_ui.exe"
+          if ($LASTEXITCODE -ne 0) { throw "windeployqt failed with exit code $LASTEXITCODE" }
+          foreach ($file in 'qml/QtCore/qmldir', 'qml/QtQuick/Dialogs/qmldir') {
+            if (!(Test-Path -LiteralPath (Join-Path $stage $file) -PathType Leaf)) { throw "QML deployment is missing $file" }
+          }
+          if (!(Test-Path -LiteralPath "$stage\qml\Veyra\KbmOverlay.qml")) { throw 'KbmOverlay.qml missing from the package' }
+          Copy-Item "$env:VCToolsRedistDir\x64\Microsoft.VC143.CRT\*.dll" $stage
+          foreach ($f in 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md', 'README_EN.md') { Copy-Item $f $stage }
+          Copy-Item config\xbox-kbm\*.json "$stage\xbox-kbm-profiles"
+          Copy-Item docs\XBOX_KBM.md "$stage\XBOX-KBM-README.md"
+          Copy-Item licenses\* "$stage\licenses" -Recurse
+          Copy-Item C:\v\installed\x64-windows\share\ffmpeg\copyright "$stage\licenses\FFMPEG-COPYRIGHT.txt"
+          Copy-Item C:\v\installed\x64-windows\share\dav1d\copyright "$stage\licenses\DAV1D-COPYRIGHT.txt"
+          Copy-Item C:\v\installed\x64-windows-static\share\libass\copyright "$stage\licenses\LIBASS-COPYRIGHT.txt"
+          foreach ($p in 'libdatachannel', 'libjuice', 'usrsctp', 'libsrtp', 'plog', 'opus', 'openssl', 'sdl3', 'nlohmann-json') {
+            $c = "C:\v\installed\x64-windows-static\share\$p\copyright"
+            if (Test-Path $c) { Copy-Item $c "$stage\licenses\$($p.ToUpperInvariant())-COPYRIGHT.txt" }
+          }
+          Copy-Item (Join-Path $env:DOVI_SOURCE 'LICENSE') "$stage\licenses\LIBDOVI-LICENSE.txt"
+          @'
+          Veyra Xbox keyboard-and-mouse build (development test build from a fork, not an official release).
+          Xbox and PC streaming with keyboard and mouse as the Xbox controller; PS5 Remote Play is not included.
+          DLSS, XeSS and other proprietary GPU runtimes and RIFE models are absent: see XBOX-KBM-README.md.
+          '@ | Set-Content -Encoding utf8 "$stage\CI-BUILD.txt"
+          [ordered]@{
+            commit = $env:GITHUB_SHA; runId = $env:GITHUB_RUN_ID; runner = "$env:ImageOS $env:ImageVersion"
+            msvc = $env:VCToolsVersion; windowsSdk = $env:WindowsSDKVersion; qt = $env:QT_VERSION
+            vcpkgCommit = $env:VCPKG_COMMIT; vcpkgPackages = (Get-Content C:\vcpkg-list.txt)
+            features = 'Xbox streaming, PC streaming, keyboard and mouse as Xbox controller; no PS5 Remote Play'
+          } | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 "$stage\BUILD-INFO.json"
+          Compress-Archive -Path $stage -DestinationPath "C:\out\$name.zip"
+          Get-ChildItem C:\out\*.zip | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName).Hash.ToLowerInvariant(), $_.Name } |
+            Set-Content -Encoding utf8 C:\out\SHA256SUMS.txt
+          Get-Content C:\out\SHA256SUMS.txt | Write-Host
+
+      - name: Microsoft Defender scan
+        run: |
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          $PSNativeCommandUseErrorActionPreference = $false
+          & $mp -SignatureUpdate | Out-Host
+          & $mp -Scan -ScanType 3 -File C:\out -DisableRemediation | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "Defender exit code $LASTEXITCODE" }
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: veyra-xbox-kbm
+          path: |
+            C:\out\*.zip
+            C:\out\SHA256SUMS.txt
