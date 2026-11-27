@@ -5,13 +5,18 @@ official copy.
 
 .DESCRIPTION
 1. Checks the build download against its SHA256SUMS.txt.
-2. Copies the official Veyra folder to a new folder (only the first time).
-3. Extracts the build over that copy, so the official GPU runtimes (DLSS, XeSS) are kept and the program,
+2. Finds the official program folder: the official ZIP and the official installer both keep it in
+   versions\<version> under the Veyra folder (Veyra.exe there is only a launcher and updater).
+3. Copies that program folder to a new folder (only the first time).
+4. Extracts the build over the copy, so the official GPU runtimes (DLSS, XeSS) are kept and the program,
    QML and shaders are replaced.
-Run it again with a newer build to update the copy.
+The copy runs on its own: Veyra's launcher and auto-updater never touch it. Run the script again with a
+newer build to update the copy.
 
 .PARAMETER Official
-The official Veyra folder (the one with veyra_qml_ui.exe), from github.com/Likely7/Veyra-NRVideo releases.
+The official Veyra folder from github.com/Likely7/Veyra-NRVideo releases: the extracted ZIP's folder (with
+Veyra.exe and a versions folder), the installer's folder (by default %LOCALAPPDATA%\Programs\Veyra (NVIDIA)),
+or a folder that has veyra_qml_ui.exe directly.
 
 .PARAMETER Build
 The "veyra-xbox-kbm.zip" artifact from GitHub Actions (or the Veyra-xbox-kbm-*.zip inside it).
@@ -21,6 +26,8 @@ Where the keyboard-and-mouse copy goes. Default: "Veyra-KBM" next to the officia
 
 .EXAMPLE
 powershell -ExecutionPolicy Bypass -File .\Install-KbmBuild.ps1 -Official "C:\Games\Veyra" -Build "$env:USERPROFILE\Downloads\veyra-xbox-kbm.zip"
+.EXAMPLE
+powershell -ExecutionPolicy Bypass -File .\Install-KbmBuild.ps1 -Official "$env:LOCALAPPDATA\Programs\Veyra (NVIDIA)" -Build "$env:USERPROFILE\Downloads\veyra-xbox-kbm.zip"
 #>
 [CmdletBinding()]
 param(
@@ -32,13 +39,37 @@ $ErrorActionPreference = "Stop"
 
 function Fail([string]$Message) { Write-Host "ERROR: $Message" -ForegroundColor Red; exit 1 }
 
-$Official = (Resolve-Path -LiteralPath $Official).Path
-if (-not (Test-Path -LiteralPath (Join-Path $Official "veyra_qml_ui.exe"))) {
-    Fail "$Official has no veyra_qml_ui.exe. Point -Official at the extracted official Veyra folder."
+$Official = (Resolve-Path -LiteralPath $Official).Path.TrimEnd('\')
+# The program folder: the one holding veyra_qml_ui.exe.
+$program = $null
+if (Test-Path -LiteralPath (Join-Path $Official "veyra_qml_ui.exe")) {
+    $program = $Official
+} elseif (Test-Path -LiteralPath (Join-Path $Official "versions")) {
+    # current-version.txt names the active version folder; otherwise take the newest one with the player.
+    $state = Join-Path $Official "current-version.txt"
+    if (Test-Path -LiteralPath $state) {
+        $current = (Get-Content -LiteralPath $state -TotalCount 1).Trim()
+        $candidate = Join-Path (Join-Path $Official "versions") $current
+        if ($current -and (Test-Path -LiteralPath (Join-Path $candidate "veyra_qml_ui.exe"))) { $program = $candidate }
+    }
+    if (-not $program) {
+        $newest = Get-ChildItem -LiteralPath (Join-Path $Official "versions") -Directory |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "veyra_qml_ui.exe") } |
+            Sort-Object { try { [version](($_.Name -split '-')[0]) } catch { [version]'0.0.0' } } -Descending |
+            Select-Object -First 1
+        if ($newest) { $program = $newest.FullName }
+    }
 }
+if (-not $program) {
+    Fail "No Veyra program found in $Official. Point -Official at the extracted official Veyra folder (the one with Veyra.exe and a versions folder)."
+}
+Write-Host "Official program folder: $program"
 $Build = (Resolve-Path -LiteralPath $Build).Path
 if (-not $Target) { $Target = Join-Path (Split-Path -Parent $Official) "Veyra-KBM" }
-if ([IO.Path]::GetFullPath($Target).TrimEnd('\') -eq $Official.TrimEnd('\')) { Fail "-Target must not be the official folder." }
+$fullTarget = [IO.Path]::GetFullPath($Target).TrimEnd('\')
+if ($fullTarget -eq $Official -or $fullTarget -eq $program -or $fullTarget.StartsWith($Official + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    Fail "-Target must be outside the official Veyra folder."
+}
 
 # Veyra must not be running from the target (its files would be locked).
 $running = Get-Process -Name veyra_qml_ui -ErrorAction SilentlyContinue | Where-Object {
@@ -83,8 +114,8 @@ try {
     if (-not $root -or -not (Test-Path -LiteralPath (Join-Path $root "veyra_qml_ui.exe"))) { Fail "The build ZIP does not contain veyra_qml_ui.exe." }
 
     if (-not (Test-Path -LiteralPath $Target)) {
-        Write-Host "Copying the official Veyra to $Target (first time only)..."
-        Copy-Item -LiteralPath $Official -Destination $Target -Recurse
+        Write-Host "Copying the official Veyra program to $Target (first time only)..."
+        Copy-Item -LiteralPath $program -Destination $Target -Recurse
     } else {
         Write-Host "Updating the existing copy in $Target."
     }

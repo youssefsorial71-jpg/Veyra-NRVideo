@@ -17,7 +17,7 @@ This is a development build from a fork, not an official Veyra release. Xbox str
 You need the official Veyra release from the official GitHub repository, `Likely7/Veyra-NRVideo` (Releases page). Do not download Veyra from any other site: the project warns that `veyra-nrv[.]com` handed out a trojan. Check the ZIP's SHA-256 against `SHA256SUMS.txt` from the same release.
 
 1. Install or extract the official release and run it once. Confirm Xbox streaming works with your controller before going further.
-2. Copy the whole official Veyra folder to a new folder, for example `Veyra-KBM`. Leave the original untouched so you can always go back.
+2. In the official Veyra folder, `Veyra.exe` is only a launcher and updater; the program is in `versions\<version>` (for example `versions\2.2.1`, the one named in `current-version.txt`). Copy that version folder to a new folder, for example `Veyra-KBM`. Leave the original untouched so you can always go back. The copy runs on its own, and Veyra's auto-updater never touches it.
 3. Download the `veyra-xbox-kbm` artifact from your fork's Actions page. It is a ZIP containing another ZIP and `SHA256SUMS.txt`.
 4. Check the inner ZIP's hash. In PowerShell: `Get-FileHash .\Veyra-xbox-kbm-*.zip`. It must match the line in `SHA256SUMS.txt`.
 5. Extract the inner ZIP, open the `Veyra-xbox-kbm-...` folder inside it, and copy everything in it into your `Veyra-KBM` folder, replacing files when asked. The official GPU runtimes (the `runtime` folders) stay, because this build has none to replace them with.
