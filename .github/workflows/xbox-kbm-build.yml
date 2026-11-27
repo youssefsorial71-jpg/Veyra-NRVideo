@@ -148,6 +148,10 @@ jobs:
       - name: Configure (preset x64-release, Xbox + PC streaming, no PS5)
         run: |
           $static = 'C:/v/installed/x64-windows-static'
+          # Native NVIDIA VFG (frame generation) needs the CUDA driver API header at build time only. Like the
+          # official build, take it from the Optical Flow SDK that fetch-sdks already pinned (never packaged).
+          $cuda = 'C:/sdk-src/Optical-Flow-SDK/NvOFFRUC/NvOFFRUCSample/cudart_header'
+          if (-not (Test-Path "$cuda/cuda.h")) { throw "cuda.h missing at $cuda" }
           cmake --preset x64-release -B C:\b `
             -DVEYRA_BUILD_QML_UI=ON `
             -DVEYRA_ENABLE_XBOX=ON `
@@ -159,6 +163,7 @@ jobs:
             -DVEYRA_FFMPEG_ROOT=C:/v/installed/x64-windows `
             -DVEYRA_LIBASS_ROOT=C:/v/installed/x64-windows-static `
             -DVEYRA_LIBDOVI_ROOT=C:/dovi `
+            "-DVEYRA_CUDA_DRIVER_INCLUDE_DIR=$cuda" `
             "-DOPENSSL_ROOT_DIR=$static" `
             -DOPENSSL_USE_STATIC_LIBS=TRUE `
             -DOPENSSL_MSVC_STATIC_RT=TRUE `
@@ -178,7 +183,9 @@ jobs:
 
       - name: Build veyra_qml_ui and shaders
         run: |
-          cmake --build C:\b --parallel --target veyra_qml_ui
+          if (-not (Select-String -Path C:\b\CMakeCache.txt -Pattern '^VEYRA_CUDA_DRIVER_INCLUDE_DIR:PATH=.+cudart_header' -Quiet)) { throw 'VFG header path not configured' }
+          # -k 0: report every compile error in one run instead of stopping at the first.
+          cmake --build C:\b --parallel --target veyra_qml_ui -- -k 0
           $shaders = ninja -C C:\b -t targets all | ForEach-Object { ($_ -split ':')[0] } | Where-Object { $_ -match '^veyra_shader_' } | Sort-Object -Unique
           if ($shaders) { cmake --build C:\b --parallel --target @shaders }
 
@@ -226,7 +233,7 @@ jobs:
             commit = $env:GITHUB_SHA; runId = $env:GITHUB_RUN_ID; runner = "$env:ImageOS $env:ImageVersion"
             msvc = $env:VCToolsVersion; windowsSdk = $env:WindowsSDKVersion; qt = $env:QT_VERSION
             vcpkgCommit = $env:VCPKG_COMMIT; vcpkgPackages = (Get-Content C:\vcpkg-list.txt)
-            features = 'Xbox streaming, PC streaming, keyboard and mouse as Xbox controller; no PS5 Remote Play'
+            features = 'Xbox streaming, PC streaming, keyboard and mouse as Xbox controller, native NVIDIA VFG; no PS5 Remote Play'
           } | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 "$stage\BUILD-INFO.json"
           Compress-Archive -Path $stage -DestinationPath "C:\out\$name.zip"
           Get-ChildItem C:\out\*.zip | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName).Hash.ToLowerInvariant(), $_.Name } |
