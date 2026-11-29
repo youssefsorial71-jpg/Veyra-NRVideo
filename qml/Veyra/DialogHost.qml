@@ -106,6 +106,11 @@ Item {
     XboxSourceDialog {
         id: xbDialog
         dialogHost: host    }
+    // Keyboard-and-mouse controls for Xbox streaming (from the Xbox dialog or Ctrl+Alt+Shift+C).
+    KbmControlsDialog {
+        id: kbmControls
+        dialogHost: host
+    }
 
     // --- 屏幕捕获 ---------------------------------------------------------
     DialogLayer {

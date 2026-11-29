@@ -6,7 +6,7 @@
   "_about": "Keyboard and mouse for GTA 6 on Xbox, for the game's Default control scheme (Settings > Control Scheme). The console sees a normal controller. Layers: On foot (always), Vehicle (F2 or CapsLock), back on foot with F1. The active layer is shown in the debug overlay (Ctrl+Alt+Shift+D).",
 
   "mouse": {
-    "_tune": "Raise sensitivity for faster turning. Raise antiDeadzone if slow aiming does not move the camera, lower it if the camera creeps. windowMs: lower is snappier, higher is smoother.",
+    "_tune": "Raise sensitivity for faster turning. Raise antiDeadzone if slow aiming does not move the camera, lower it if the camera creeps. windowMs: lower is snappier, higher is smoother (a slow mouse is handled automatically). The controls screen in Veyra edits all of this.",
     "sensitivityX": 1.0,
     "sensitivityY": 0.8,
     "countsPerSecondAtFull": 4000,
@@ -14,7 +14,7 @@
     "antiDeadzone": 0.2,
     "outerLimit": 1.0,
     "minimumSpeed": 0,
-    "windowMs": 12,
+    "windowMs": 6,
     "invertY": false
   },
 
@@ -27,6 +27,14 @@
   "layers": [
     {
       "name": "On foot",
+      "labels": {
+        "LeftStickUp": "Move forward", "LeftStickDown": "Move back", "LeftStickLeft": "Move left", "LeftStickRight": "Move right",
+        "Walk": "Walk slowly",
+        "LS": "Run", "A": "Jump / climb", "B": "Crouch (hold: rest)", "X": "Melee", "Y": "Interact / enter vehicle",
+        "LT": "Aim", "RT": "Shoot", "RB": "Cover", "LB": "Weapon loadout (hold)", "RS": "Look behind / zoom",
+        "DpadUp": "Phone", "DpadDown": "Objective / minimap", "DpadLeft": "Radio", "DpadRight": "Detonate (hold: partner menu)",
+        "View": "Map", "Menu": "Pause"
+      },
       "_controller": "GTA 6 Default, on foot: LS click run, A jump/climb, B crouch (hold: rest), X melee, Y interact, LT aim/interact, RT shoot, RB cover, LB hold loadout, RS hold look behind (while aiming: zoom), D-pad up phone, down objective/minimap, left radio, right detonate (hold: partner menu), View map, Menu pause.",
       "bindings": {
         "W": "LeftStickUp",
@@ -71,6 +79,11 @@
     },
     {
       "name": "Vehicle",
+      "labels": {
+        "RT": "Accelerate", "LT": "Brake / reverse", "LeftStickLeft": "Steer left", "LeftStickRight": "Steer right",
+        "A": "Handbrake", "LS": "Horn", "B": "Headlights (hold: duck)", "RB": "Shoot", "Y": "Exit vehicle",
+        "DpadLeft": "Left indicator", "DpadRight": "Right indicator"
+      },
       "_controller": "GTA 6 Default, cars and land vehicles: RT accelerate, LT brake/reverse, left stick steer, A handbrake, LS horn (also nitrous), B headlights (hold: duck), X melee, Y exit, RB shoot, LB hold loadout, RS hold look behind, D-pad left/right indicators (hold: vehicle menu / partner menu). Keys this layer does not list keep their On foot meaning (A/D steer, Space handbrake, E/F exit, Tab loadout, Shift horn).",
       "bindings": {
         "W": "RT",

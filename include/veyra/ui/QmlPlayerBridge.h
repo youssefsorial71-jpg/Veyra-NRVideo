@@ -222,6 +222,9 @@ class QmlPlayerBridge : public QObject {
     Q_PROPERTY(QVariantMap xboxKbm READ xboxKbm NOTIFY xboxKbmChanged)
     Q_PROPERTY(QVariantMap xboxKbmLive READ xboxKbmLive NOTIFY xboxKbmLiveChanged)
     Q_PROPERTY(bool xboxKbmOverlay READ xboxKbmOverlay WRITE setXboxKbmOverlay NOTIFY xboxKbmChanged)
+    // The key reminder for the active layer: [{output, layer, label, keys[]}] (keys by profile name).
+    Q_PROPERTY(QVariantList xboxKbmLegend READ xboxKbmLegend NOTIFY xboxKbmLegendChanged)
+    Q_PROPERTY(bool xboxKbmLegendVisible READ xboxKbmLegendVisible WRITE setXboxKbmLegendVisible NOTIFY xboxKbmChanged)
     Q_PROPERTY(bool moonlightCaptured READ moonlightCaptured NOTIFY moonlightUiChanged)
     Q_PROPERTY(bool moonlightStatsVisible READ moonlightStatsVisible WRITE setMoonlightStatsVisible NOTIFY moonlightUiChanged)
 
@@ -865,6 +868,12 @@ public:
     Q_INVOKABLE void xboxKbmCapture(bool on);
     // Read the selected profile file again (also Ctrl+Alt+Shift+R while captured).
     Q_INVOKABLE void xboxKbmReload();
+    QVariantList xboxKbmLegend() const;
+    bool xboxKbmLegendVisible() const;
+    void setXboxKbmLegendVisible(bool visible);
+    // The controls screen's "press a key": while on, the next key press arrives as xboxKbmKeyHeard
+    // (a profile key name) and is kept from the interface; capture is released meanwhile.
+    Q_INVOKABLE void xboxKbmListen(bool on);
     Q_INVOKABLE void ps5Load();
     Q_INVOKABLE bool ps5Set(const QString& key, const QVariant& value);
     Q_INVOKABLE void ps5SelectProfile(const QString& id);
@@ -1550,6 +1559,9 @@ signals:
     void moonlightUiChanged();
     void xboxKbmChanged();
     void xboxKbmLiveChanged();
+    void xboxKbmLegendChanged();
+    void xboxKbmKeyHeard(const QString& name);
+    void xboxKbmControlsRequested();   // Ctrl+Alt+Shift+C during an Xbox stream
     void imageBatchChanged();
     void audioDevicesChanged();
     void subtitlesChanged();
@@ -1667,6 +1679,9 @@ private:
     void setupXbox();
     // Loads the current Xbox stream's keyboard-and-mouse profile (falls back to the built-in one).
     void loadXboxKbmProfile();
+    void refreshXboxKbmLegend();
+    // Sends the merged pad + keyboard/mouse state; pollPad false reuses the last pad poll.
+    void pumpXboxInput(bool pollPad);
 #endif
 #ifdef VEYRA_ENABLE_MOONLIGHT
     void setupMoonlight();

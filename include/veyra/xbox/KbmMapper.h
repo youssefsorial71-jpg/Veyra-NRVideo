@@ -15,6 +15,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -74,8 +75,10 @@ struct MouseSettings {
     // Speeds below this (counts/s, before sensitivity) are treated as no movement: sensor jitter.
     double minimumSpeed = 0;
     // Movement is averaged over this window (milliseconds, 1..100). It is the smoothing and also
-    // the longest the stick can stay deflected after the mouse stops.
-    double windowMs = 12;
+    // the longest the stick can stay deflected after the mouse stops: lower is quicker. The window
+    // never drops below 1.6 report intervals of the mouse actually in use, so a 125 Hz mouse does not
+    // flicker to center between its reports while a 1000 Hz mouse gets the short window.
+    double windowMs = 8;
     bool invertY = false;
 };
 
@@ -91,6 +94,9 @@ struct Profile {
     std::vector<Binding> bindings;
     MouseSettings mouse;
     KeyboardSettings keyboard;
+    // What each controller input does in the game, per layer (optional, for the controls screen and
+    // the key reminder): labels[layer][Output::A] = "Jump / climb". A higher active layer's label wins.
+    std::vector<std::map<Output, std::string>> labels;
 };
 
 constexpr size_t kMaxLayers = 8;
@@ -135,6 +141,17 @@ public:
     // only asks while the keyboard and mouse are captured.
     remoteplay::ControllerState state(int64_t nowUs);
 
+    // The key reminder: for the layers active now, every controller input that some key or button
+    // drives, in controller order (face buttons, bumpers, triggers, stick clicks, View/Menu, D-pad,
+    // sticks, Walk, layer keys), with its label and the inputs that drive it.
+    struct LegendRow {
+        Output output = Output::None;
+        uint8_t arg = 0;            // the layer, for layer outputs
+        std::string label;          // from the profile; empty when it has none
+        std::vector<Input> inputs;
+    };
+    std::vector<LegendRow> legend() const;
+
     uint8_t activeLayer() const;              // highest active layer (0: base)
     const std::string& activeLayerName() const;
     bool anythingHeld() const;
@@ -153,6 +170,8 @@ private:
     // layer that binds the input at all.
     void resolve(const Input& input, uint32_t layerMask, std::vector<const Binding*>& out) const;
     uint32_t baseMask() const { return 1u | toggledLayers_; }
+    uint32_t activeMask() const;   // base, toggled and held layers
+    int64_t windowUs() const;      // the averaging window, widened for a slow mouse
     void advancePulses(int64_t nowUs);
 
     Profile profile_;
@@ -162,6 +181,8 @@ private:
     uint32_t toggledLayers_ = 0;
     int wheelRemainder_[2] = {0, 0};
     double lastSpeedX_ = 0, lastSpeedY_ = 0;
+    int64_t lastMoveUs_ = 0;
+    double moveIntervalUs_ = 0;   // smoothed time between mouse reports while moving
     std::vector<const Binding*> scratch_;
 };
 

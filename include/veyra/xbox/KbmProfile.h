@@ -4,11 +4,12 @@
 // {
 //   "format": "veyra-xbox-kbm", "version": 1, "name": "GTA 6",
 //   "mouse":    { "sensitivityX": 1.0, "sensitivityY": 1.0, "countsPerSecondAtFull": 4000, "curve": 1.0,
-//                 "antiDeadzone": 0.18, "outerLimit": 1.0, "minimumSpeed": 0, "windowMs": 12, "invertY": false },
+//                 "antiDeadzone": 0.18, "outerLimit": 1.0, "minimumSpeed": 0, "windowMs": 8, "invertY": false },
 //   "keyboard": { "walkScale": 0.5, "lastPressedWins": true, "wheelPulseMs": 60 },
 //   "layers": [
 //     { "name": "On foot", "bindings": { "W": "LeftStickUp", "CapsLock": "ToggleLayer:Vehicle" } },
-//     { "name": "Vehicle", "bindings": { "W": "RT", "MouseLeft": ["RB", "Y"], "F1": "SetLayer:On foot" } }
+//     { "name": "Vehicle", "bindings": { "W": "RT", "MouseLeft": ["RB", "Y"], "F1": "SetLayer:On foot" },
+//       "labels": { "RT": "Accelerate" } }
 //   ]
 // }
 //

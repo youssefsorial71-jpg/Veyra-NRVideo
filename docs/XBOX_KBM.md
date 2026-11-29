@@ -41,12 +41,28 @@ If the copied folder will not start, run the build's own folder on its own inste
 | --- | --- |
 | Ctrl+Alt+Shift+Z | Release the keyboard and mouse. Click the picture to capture them again. |
 | Ctrl+Alt+Shift+D | Show or hide the controller overlay: sticks, triggers, buttons, layer, mouse speed. |
+| Ctrl+Alt+Shift+H | Show or hide the key reminder (what each key does in the active layer). |
+| Ctrl+Alt+Shift+C | Open the controls screen (releases the keyboard and mouse). |
 | Ctrl+Alt+Shift+R | Reload the key profile after editing it. |
 | Ctrl+Alt+Shift+K | Turn keyboard and mouse off for this stream (the controller keeps working). |
 | Ctrl+Alt+Shift+S | Stream statistics. |
 | Ctrl+Alt+Shift+Q | End the stream. |
 
-Alt+Tab, the Windows key and Ctrl+Alt+Del are never captured. Switching away from Veyra releases everything at once, so no key or stick stays pressed on the console.
+Alt+Tab, the Windows key and Ctrl+Alt+Del are never captured. Switching away from Veyra releases everything at once, so no key or stick stays pressed on the console, and coming back to Veyra captures them again by itself. After Ctrl+Alt+Shift+Z or opening a dialog, click the picture to capture again.
+
+Key presses, mouse buttons and the wheel go to the console the moment they happen; mouse movement goes every 4 ms.
+
+### Controls screen
+
+Xbox dialog → **Edit controls**, or Ctrl+Alt+Shift+C during a stream. One tab per layer and one for the mouse:
+- Click **+** on an action, then press the key, or click or scroll inside the blue box for a mouse button or the wheel. A key that already did something else in that layer moves to the new action, and a note says what it was.
+- Click **×** on a key to remove it. In the vehicle layer, grey keys come from the on-foot layer and still work there; **×** on a grey key turns it off in that layer only.
+- **Mouse and sensitivity**: sensitivity left/right and up/down, small-movement boost (anti-deadzone), response time (lower is snappier), curve, invert, walk strength.
+- **Save** checks the profile the way the stream loads it and applies it at once, even mid-stream. **Save as a copy** keeps the original; **Restore original** puts back a shipped profile.
+
+### Key reminder
+
+A panel at the bottom left lists what each key does in the active layer, using the action names in the profile (`labels`). Ctrl+Alt+Shift+H, or the **Key reminder** switch in the Xbox dialog, shows or hides it. The game's own prompts still show controller buttons: the console only ever sees a controller.
 
 ### GTA 6 profile
 
@@ -97,7 +113,7 @@ The control list comes from published guides to GTA 6's Default scheme. If a but
 
 ## Profiles
 
-Profiles are JSON text files in `%LOCALAPPDATA%\Veyra\xbox\kbm` (Xbox dialog → **Open folder**). Veyra puts `gta6.json` and `default.json` there the first time. It never overwrites a file you edited, and keeps fresh originals in the `shipped` subfolder. To make your own, copy a file, change its `name`, and pick it in the Xbox dialog. Edit with Notepad, save, then press Ctrl+Alt+Shift+R during a stream.
+Profiles are JSON text files in `%LOCALAPPDATA%\Veyra\xbox\kbm` (Xbox dialog → **Open folder**). Veyra puts `gta6.json` and `default.json` there the first time. It never overwrites a file you edited; a shipped profile you never changed is updated when a new build ships a better one. Fresh originals are kept in the `shipped` subfolder. To make your own, copy a file, change its `name`, and pick it in the Xbox dialog. Edit with Notepad, save, then press Ctrl+Alt+Shift+R during a stream.
 
 If a profile has a mistake, Veyra says which key and what is wrong, and plays with the built-in layout instead (WASD, mouse, Space A, E B, R X, F Y, Q LB, Shift LS, Esc Menu, Tab View, left mouse RT, right mouse LT, middle mouse RS).
 
@@ -160,7 +176,7 @@ A console game reads a stick as *how fast to turn*, while a mouse reports *how f
 | `antiDeadzone` | 0.18 (GTA 6: 0.2) | Smallest stick deflection sent for any movement, so slow, fine aiming gets past the game's own stick deadzone. Raise it if small mouse movements do nothing; lower it if the camera creeps or overshoots on tiny movements. |
 | `curve` | 1.0 | 1 is linear. Below 1 boosts slow movement; above 1 gives more precision at low speeds. |
 | `outerLimit` | 1.0 | Largest deflection sent. |
-| `windowMs` | 12 | How long movement is averaged, in milliseconds. Lower is snappier, higher is smoother. It is also the longest the camera keeps turning after you stop. |
+| `windowMs` | 8 (GTA 6: 6) | How long movement is averaged, in milliseconds. Lower is snappier, higher is smoother. It is also the longest the camera keeps turning after you stop. It is widened automatically to 1.6 report intervals of your mouse, so a 125 Hz mouse does not jitter. |
 | `minimumSpeed` | 0 | Speeds below this count as no movement. Use it if a jittery sensor drifts the camera. |
 | `invertY` | false | Mouse up looks down. |
 

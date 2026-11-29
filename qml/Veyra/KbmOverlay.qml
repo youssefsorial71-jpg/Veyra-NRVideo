@@ -146,7 +146,7 @@ Rectangle {
             Layout.preferredWidth: 300
             wrapMode: Text.Wrap
             text: !kbm.info.enabled ? qsTr("本次串流未开启键盘鼠标")
-                : kbm.info.captured ? qsTr("已捕获 · Ctrl+Alt+Shift+Z 释放 · +R 重新载入方案 · +D 隐藏")
+                : kbm.info.captured ? qsTr("已捕获 · Ctrl+Alt+Shift+Z 释放 · +C 按键设置 · +H 按键提示 · +D 隐藏")
                 : qsTr("未捕获 · 点击画面捕获 · Ctrl+Alt+Shift+D 隐藏")
             color: kbm.info.captured ? Theme.ok : Theme.t3
             font.family: Theme.fontUi

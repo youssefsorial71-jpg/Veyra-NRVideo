@@ -13,7 +13,7 @@
     "antiDeadzone": 0.18,
     "outerLimit": 1.0,
     "minimumSpeed": 0,
-    "windowMs": 12,
+    "windowMs": 8,
     "invertY": false
   },
 

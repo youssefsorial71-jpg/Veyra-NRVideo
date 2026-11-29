@@ -1018,6 +1018,8 @@ struct QmlPlayerBridge::Impl {
     int xboxKbmLiveTicks = 0;
     QString xboxKbmLayerShown;
     remoteplay::ControllerState xboxKbmLastSent;   // what the timer last handed the session (overlay)
+    remoteplay::ControllerState xboxKbmLastPad;    // the pad's last poll (an instant key send reuses it)
+    QVariantList xboxKbmLegend;
     std::unique_ptr<ui::XboxModel> xbox;   // last: joins its worker first
 #endif
 

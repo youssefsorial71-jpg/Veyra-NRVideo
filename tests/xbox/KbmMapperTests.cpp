@@ -154,11 +154,71 @@ void mouseOverTime() {
     // Stopping: centered within the window.
     m.mouseMove(8, 0, 21 * ms);
     check(m.state(22 * ms).rightX > 0, "still moving");
-    check(m.state(21 * ms + 12 * ms + 1).rightX == 0, "mouse stopped: centered within the window");
+    check(m.state(21 * ms + 8 * ms + 1).rightX == 0, "mouse stopped: centered within the window");
     check(m.state(500 * ms).rightX == 0, "and stays centered (no drift)");
     // Up and down.
     m.mouseMove(0, -30, 600 * ms);
     check(m.state(601 * ms).rightY < 0, "mouse up: stick up");
+}
+
+void mouseLatency() {
+    // 1000 Hz mouse at a steady 8000 counts/s (past full): a full stick within 4 ms of the first report.
+    Mapper fast;
+    int16_t at4 = 0;
+    for (int t = 0; t <= 4; ++t) { fast.mouseMove(8, 0, t * ms); at4 = fast.state(t * ms).rightX; }
+    check(at4 >= 32767 / 2, "1000 Hz mouse: at least half the stick 4 ms after it starts moving");
+    // A short configured window with a 125 Hz mouse: widened to the mouse's report interval, so the
+    // stick does not drop to center between reports.
+    Profile p = defaultProfile();
+    p.mouse.windowMs = 4;
+    Mapper slow(p);
+    int16_t lo = 32767;
+    for (int t = 0; t <= 200; t += 2) {
+        if (t % 8 == 0) slow.mouseMove(4, 0, t * ms);
+        if (t >= 40) lo = std::min(lo, slow.state(t * ms).rightX);
+    }
+    check(lo > 0, "125 Hz mouse with a 4 ms window: never flickers to center while moving");
+    check(slow.state(200 * ms + 30 * ms).rightX == 0, "and still centers once the mouse stops");
+}
+
+Profile layered();
+
+Profile labelled() {
+    Profile p = layered();
+    p.labels.resize(p.layerNames.size());
+    p.labels[0][Output::A] = "Jump";
+    p.labels[0][Output::LeftStickUp] = "Move forward";
+    p.labels[0][Output::LeftStickLeft] = "Move left";
+    p.labels[1][Output::RightTrigger] = "Accelerate";
+    return p;
+}
+
+void legendRows() {
+    Mapper m(labelled());
+    const auto find = [](const std::vector<Mapper::LegendRow>& rows, Output o, uint8_t arg = 0) -> const Mapper::LegendRow* {
+        for (const auto& r : rows) if (r.output == o && r.arg == arg) return &r;
+        return nullptr;
+    };
+    auto rows = m.legend();
+    const auto* jump = find(rows, Output::A);
+    check(jump && jump->label == "Jump" && jump->inputs.size() == 1 && jump->inputs[0].code == kSpace, "legend: A is Jump on Space");
+    const auto* forward = find(rows, Output::LeftStickUp);
+    check(forward && forward->label == "Move forward" && forward->inputs[0].code == 'W', "legend: W moves forward");
+    check(find(rows, Output::LayerToggle, 1) != nullptr, "legend: the layer key is listed with its layer");
+    check(rows.front().output == Output::A, "legend: controller order, face buttons first");
+    check(find(rows, Output::DpadUp) == nullptr, "legend: an input nothing drives (D-pad up, held layer only) is left out");
+    m.key(kCaps, true, 0); m.key(kCaps, false, 0);
+    rows = m.legend();
+    const auto* gas = find(rows, Output::RightTrigger);
+    bool wDrivesGas = false;
+    if (gas) for (const auto& in : gas->inputs) wDrivesGas = wDrivesGas || in.code == 'W';
+    check(gas && gas->label == "Accelerate" && wDrivesGas, "legend in the vehicle layer: W accelerates");
+    const auto* fwd = find(rows, Output::LeftStickUp);
+    check(fwd == nullptr, "legend in the vehicle layer: W no longer moves forward");
+    const auto* left = find(rows, Output::LeftStickLeft);
+    check(left && left->inputs[0].code == 'A', "legend in the vehicle layer: A still steers (from the base)");
+    check(left && left->label == "Move left", "legend: a base label shows in a higher layer that has none");
+    check(find(rows, Output::A) == nullptr, "legend in the vehicle layer: Space is RB there, so nothing drives A");
 }
 
 void walkAndRightKeys() {
@@ -372,6 +432,14 @@ void profiles() {
     check(again.ok && again.profile.bindings.size() == r.profile.bindings.size() && again.profile.layerNames == r.profile.layerNames,
           "save and load give the same profile");
 
+    {
+        const auto withLabels = parseProfile(profileToJson(labelled()));
+        check(withLabels.ok && withLabels.profile.labels.size() == 3 && withLabels.profile.labels[1].at(Output::RightTrigger) == "Accelerate",
+              "labels survive save and load");
+        const auto odd = parseProfile(R"({"layers":[{"bindings":{},"labels":{"Jump":"x","A":"Jump"}}]})");
+        check(odd.ok && !odd.warnings.empty() && odd.profile.labels[0].at(Output::A) == "Jump", "a label for an unknown input only warns");
+    }
+
     auto bad = parseProfile(R"({"layers":[{"bindings":{"Banana":"A"}}]})");
     check(!bad.ok && bad.error.find("Banana") != std::string::npos, "unknown key: refused, and named");
     bad = parseProfile(R"({"layers":[{"bindings":{"W":"Jump"}}]})");
@@ -429,8 +497,10 @@ int main(int argc, char** argv) {
     normalize();
     mouseAlgorithm();
     mouseOverTime();
+    mouseLatency();
     walkAndRightKeys();
     layers();
+    legendRows();
     wheel();
     mergeWithPad();
     wireFormat();

@@ -164,6 +164,18 @@ DialogLayer {
         }
         VRow {
             visible: xbDialog.st.keyboardMouse === true
+            label: qsTr("按键设置")
+            hint: qsTr("改按键和鼠标灵敏度；串流中按 Ctrl+Alt+Shift+C 也能打开")
+            VButton { objectName: "xbox-kbm-controls"; text: qsTr("编辑按键"); onClicked: xbDialog.dialogHost.open("xbox-controls") }
+        }
+        VRow {
+            visible: xbDialog.st.keyboardMouse === true
+            label: qsTr("按键提示")
+            hint: qsTr("串流时在画面左下角显示每个键的作用；Ctrl+Alt+Shift+H 显示或隐藏")
+            VSwitch { objectName: "xbox-kbm-legend"; checked: veyra.xboxKbmLegendVisible; onToggled: checked => veyra.xboxKbmLegendVisible = checked }
+        }
+        VRow {
+            visible: xbDialog.st.keyboardMouse === true
             label: qsTr("方案文件夹")
             hint: qsTr("原始方案保存在其中的 shipped 文件夹，改坏了可以复制回来")
             VButton { objectName: "xbox-kbm-folder"; text: qsTr("打开文件夹"); ghost: true; onClicked: xbDialog.xb.openKbmFolder() }

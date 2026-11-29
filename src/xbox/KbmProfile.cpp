@@ -140,7 +140,20 @@ ProfileLoad parseProfile(const std::string& text) {
     for (size_t i = 0; i < layers.size(); ++i) {
         const auto& layer = layers[i];
         const std::string where = "layer \"" + p.layerNames[i] + "\"";
-        warnUnknown(layer, {"name", "bindings"}, "layers[" + std::to_string(i) + "]", result);
+        warnUnknown(layer, {"name", "bindings", "labels"}, "layers[" + std::to_string(i) + "]", result);
+        // What each controller input does in the game: { "A": "Jump / climb" }. Unknown names only warn.
+        p.labels.resize(layers.size());
+        if (layer.contains("labels")) {
+            const auto& labels = layer["labels"];
+            if (!labels.is_object()) { result.error = where + ": labels must be an object"; return result; }
+            for (auto it = labels.begin(); it != labels.end(); ++it) {
+                if (isComment(it.key())) continue;
+                Output o;
+                if (!outputFromName(it.key(), o)) { result.warnings.push_back(where + ": label for unknown controller input \"" + it.key() + "\" ignored"); continue; }
+                if (!it.value().is_string()) { result.error = where + ": the label for \"" + it.key() + "\" must be text"; return result; }
+                p.labels[i][o] = it.value().get<std::string>();
+            }
+        }
         if (!layer.contains("bindings")) continue;
         const auto& bindings = layer["bindings"];
         if (!bindings.is_object()) { result.error = where + ": bindings must be an object"; return result; }
@@ -226,7 +239,13 @@ std::string profileToJson(const Profile& p) {
             else if (slot.is_string()) slot = json::array({slot.get<std::string>(), target});
             else slot.push_back(target);
         }
-        layers.push_back({{"name", p.layerNames[i]}, {"bindings", bindings}});
+        json layer = {{"name", p.layerNames[i]}, {"bindings", bindings}};
+        if (i < p.labels.size() && !p.labels[i].empty()) {
+            json labels = json::object();
+            for (const auto& [o, text] : p.labels[i]) labels[outputName(o)] = text;
+            layer["labels"] = labels;
+        }
+        layers.push_back(layer);
     }
     root["layers"] = layers;
     return root.dump(2);

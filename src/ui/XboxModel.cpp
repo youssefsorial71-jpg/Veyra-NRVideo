@@ -68,9 +68,27 @@ void installKbmProfiles(const std::filesystem::path& folder) {
             QSaveFile out(pathText(target));
             if (out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size()) out.commit();
         };
-        write(folder / L"shipped" / name.toStdWString());
-        if (!std::filesystem::exists(folder / name.toStdWString(), ec)) write(folder / name.toStdWString());
+        const auto readFile = [](const std::filesystem::path& p) {
+            QFile f(pathText(p));
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        };
+        const auto user = folder / name.toStdWString();
+        const auto original = folder / L"shipped" / name.toStdWString();
+        const QByteArray previous = readFile(original);
+        if (previous != bytes) write(original);
+        if (!std::filesystem::exists(user, ec)) {
+            write(user);
+        } else if (!previous.isEmpty() && previous != bytes && readFile(user) == previous) {
+            // Never edited (still the previous shipped version): bring it up to date. Edited files stay.
+            write(user);
+            veyra::log::info("xbox-kbm", "updated the unedited shipped profile " + name.toStdString());
+        }
     }
+}
+
+bool validProfileId(const QString& id) {
+    return id.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive) && id.size() > 5 && id.size() < 120 && !id.contains('/') &&
+           !id.contains('\\') && !id.contains(':') && !id.startsWith('.');
 }
 
 } // namespace
@@ -90,6 +108,7 @@ void XboxModel::loadSettings() {
     gamepad_ = o.value("gamepad").toBool(true);
     softwareDecode_ = o.value("softwareDecode").toBool(false);
     keyboardMouse_ = o.value("keyboardMouse").toBool(false);
+    kbmLegend_ = o.value("kbmLegend").toBool(true);
     const QString profile = o.value("kbmProfile").toString();
     // A file name inside the profile folder only.
     if (!profile.isEmpty() && !profile.contains('/') && !profile.contains('\\') && !profile.contains(':')) kbmProfile_ = profile;
@@ -101,7 +120,7 @@ void XboxModel::saveSettings() const {
     QSaveFile file(settingsPath());
     if (!file.open(QIODevice::WriteOnly)) return;
     file.write(QJsonDocument(QJsonObject{{"lastConsole", lastId_}, {"lastName", lastName_}, {"gamepad", gamepad_}, {"softwareDecode", softwareDecode_},
-                                         {"keyboardMouse", keyboardMouse_}, {"kbmProfile", kbmProfile_}}).toJson());
+                                         {"keyboardMouse", keyboardMouse_}, {"kbmProfile", kbmProfile_}, {"kbmLegend", kbmLegend_}}).toJson());
     file.commit();
 }
 
@@ -111,7 +130,7 @@ QVariantMap XboxModel::state() const {
         {"verificationUri", verificationUri_}, {"signingIn", signingIn_}, {"selected", selected_}, {"gamepad", gamepad_},
         {"streaming", streamActive_}, {"stream", stream_}, {"lastLabel", lastName_}, {"softwareDecode", softwareDecode_},
         {"keyboardMouse", keyboardMouse_}, {"kbmProfile", kbmProfile_}, {"kbmProfiles", kbmProfiles_},
-        {"kbmFolder", pathText(kbmDirectory())},
+        {"kbmFolder", pathText(kbmDirectory())}, {"kbmLegend", kbmLegend_},
     };
 }
 
@@ -163,6 +182,72 @@ void XboxModel::refreshKbmProfiles() {
         kbmProfiles_ << QVariantMap{{"id", name}, {"label", label}, {"error", error}};
     }
     emit changed();
+}
+
+QVariantMap XboxModel::readKbmProfile(const QString& id) const {
+    QVariantMap out{{"ok", false}};
+    if (!validProfileId(id)) { out["error"] = tr("方案名称无效"); return out; }
+    QFile file(pathText(kbmDirectory() / id.toStdWString()));
+    if (!file.open(QIODevice::ReadOnly) || file.size() > 1024 * 1024) { out["error"] = tr("无法读取"); return out; }
+    QJsonParseError err{};
+    const auto doc = QJsonDocument::fromJson(file.readAll(), &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+        out["error"] = tr("这个文件不是控制界面能打开的格式（例如含有 // 注释），请用记事本修改：%1").arg(err.errorString());
+        return out;
+    }
+    std::error_code ec;
+    out["ok"] = true;
+    out["doc"] = doc.object().toVariantMap();
+    out["hasOriginal"] = std::filesystem::exists(kbmDirectory() / L"shipped" / id.toStdWString(), ec);
+    return out;
+}
+
+QString XboxModel::saveKbmProfile(const QString& id, const QVariantMap& doc) {
+    if (!validProfileId(id)) return tr("方案名称无效");
+    const QByteArray text = QJsonDocument(QJsonObject::fromVariantMap(doc)).toJson(QJsonDocument::Indented);
+    const auto checked = xbox::kbm::parseProfile(text.toStdString());
+    if (!checked.ok) return QString::fromStdString(checked.error);
+    std::error_code ec;
+    std::filesystem::create_directories(kbmDirectory(), ec);
+    QSaveFile out(pathText(kbmDirectory() / id.toStdWString()));
+    if (!out.open(QIODevice::WriteOnly) || out.write(text) != text.size() || !out.commit()) return tr("无法写入方案文件");
+    veyra::log::info("xbox-kbm", "saved profile " + id.toStdString() + " from the controls screen");
+    refreshKbmProfiles();
+    emit kbmProfileSaved(id);
+    return {};
+}
+
+QString XboxModel::copyKbmProfile(const QString& id, const QString& name) {
+    auto read = readKbmProfile(id);
+    if (!read.value("ok").toBool()) return {};
+    QString stem;
+    for (const QChar c : name.trimmed())
+        stem += (c.isLetterOrNumber() || c == '-' || c == '_') ? c.toLower() : QChar('-');
+    while (stem.contains(QStringLiteral("--"))) stem.replace(QStringLiteral("--"), QStringLiteral("-"));
+    stem = stem.left(60);
+    if (stem.isEmpty() || stem == QStringLiteral("-")) stem = QStringLiteral("my-profile");
+    std::error_code ec;
+    QString newId = stem + QStringLiteral(".json");
+    for (int n = 2; std::filesystem::exists(kbmDirectory() / newId.toStdWString(), ec) && n < 100; ++n)
+        newId = stem + QStringLiteral("-%1.json").arg(n);
+    QVariantMap doc = read.value("doc").toMap();
+    doc["name"] = name.trimmed().isEmpty() ? newId : name.trimmed();
+    if (!saveKbmProfile(newId, doc).isEmpty()) return {};
+    set(QStringLiteral("kbmProfile"), newId);
+    return newId;
+}
+
+QString XboxModel::restoreKbmProfile(const QString& id) {
+    if (!validProfileId(id)) return tr("方案名称无效");
+    QFile original(pathText(kbmDirectory() / L"shipped" / id.toStdWString()));
+    if (!original.open(QIODevice::ReadOnly)) return tr("这个方案没有原始版本");
+    const QByteArray bytes = original.readAll();
+    QSaveFile out(pathText(kbmDirectory() / id.toStdWString()));
+    if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit()) return tr("无法写入方案文件");
+    veyra::log::info("xbox-kbm", "restored the original profile " + id.toStdString());
+    refreshKbmProfiles();
+    emit kbmProfileSaved(id);
+    return {};
 }
 
 void XboxModel::openKbmFolder() {
@@ -266,6 +351,7 @@ bool XboxModel::set(const QString& key, const QVariant& value) {
     if (key == "gamepad") { gamepad_ = value.toBool(); saveSettings(); emit changed(); return true; }
     if (key == "softwareDecode") { softwareDecode_ = value.toBool(); saveSettings(); emit changed(); return true; }
     if (key == "keyboardMouse") { keyboardMouse_ = value.toBool(); saveSettings(); emit changed(); return true; }
+    if (key == "kbmLegend") { kbmLegend_ = value.toBool(); saveSettings(); emit changed(); return true; }
     if (key == "kbmProfile") {
         const QString name = value.toString();
         if (name.isEmpty() || name.contains('/') || name.contains('\\') || name.contains(':')) return false;

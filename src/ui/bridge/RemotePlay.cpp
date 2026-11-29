@@ -103,10 +103,64 @@ void QmlPlayerBridge::loadXboxKbmProfile() {
     }
     i.xboxKbm.setProfile(std::move(profile));
     i.xboxKbmLayerShown = QString::fromStdString(i.xboxKbm.activeLayerName());
+    refreshXboxKbmLegend();
     veyra::log::info("xbox-kbm", "profile \"" + i.xboxKbm.profile().name + "\" layers=" + std::to_string(i.xboxKbm.profile().layerNames.size()) +
                      " bindings=" + std::to_string(i.xboxKbm.profile().bindings.size()) +
                      (i.xboxKbmError.isEmpty() ? std::string() : " error: " + i.xboxKbmError.toStdString()));
     for (const auto& w : i.xboxKbmWarnings) veyra::log::warn("xbox-kbm", "profile: " + w.toStdString());
+}
+
+// The key reminder for the layers active now: [{output, layer, label, keys[]}], controller order.
+void QmlPlayerBridge::refreshXboxKbmLegend() {
+    auto& i = *impl_;
+    using xbox::kbm::Output;
+    QVariantList rows;
+    const auto& names = i.xboxKbm.profile().layerNames;
+    for (const auto& row : i.xboxKbm.legend()) {
+        QStringList keys;
+        for (const auto& input : row.inputs) keys << QString::fromStdString(xbox::kbm::inputName(input));
+        const bool layered = row.output == Output::LayerSet || row.output == Output::LayerToggle || row.output == Output::LayerHold;
+        rows << QVariantMap{
+            {"output", QString::fromLatin1(xbox::kbm::outputName(row.output))},
+            {"layer", layered && row.arg < names.size() ? QString::fromStdString(names[row.arg]) : QString()},
+            {"label", QString::fromStdString(row.label)},
+            {"keys", keys},
+        };
+    }
+    if (rows != i.xboxKbmLegend) {
+        i.xboxKbmLegend = rows;
+        emit xboxKbmLegendChanged();
+    }
+}
+
+// One controller state to the console: the pad (polled now, or as last polled) merged with the
+// keyboard and mouse while captured. The 4 ms timer calls it with a fresh poll; a key, button or wheel
+// change calls it at once with the last pad state, so a press is not held back to the next tick.
+void QmlPlayerBridge::pumpXboxInput(bool pollPad) {
+    auto& m = *impl_;
+    const bool focused = QGuiApplication::focusWindow() != nullptr;
+#ifdef VEYRA_HAS_PAD_READER
+    if (pollPad && m.xboxPadForward) m.xboxKbmLastPad = m.controller.poll(focused);
+#endif
+    remoteplay::ControllerState state = m.xboxPadForward ? m.xboxKbmLastPad : remoteplay::ControllerState{};
+    if (m.xboxKbmEnabled && m.xboxCapture && m.xboxCapture->captured())
+        state = xbox::kbm::merge(state, m.xboxKbm.state(ui::XboxInputCapture::nowUs()));
+    m.engine.xboxController(state);
+#ifdef VEYRA_HAS_PAD_READER
+    if (pollPad && m.xboxPadForward) m.controller.feedback(m.engine.xboxFeedback(), focused);
+#else
+    (void)focused;
+#endif
+    m.xboxKbmLastSent = state;
+    if (m.xboxKbmEnabled) {
+        const QString layer = QString::fromStdString(m.xboxKbm.activeLayerName());
+        if (layer != m.xboxKbmLayerShown) {
+            m.xboxKbmLayerShown = layer;
+            refreshXboxKbmLegend();
+            emit xboxKbmChanged();
+        }
+    }
+    if (pollPad && m.xboxKbmOverlay && ++m.xboxKbmLiveTicks >= 8) { m.xboxKbmLiveTicks = 0; emit xboxKbmLiveChanged(); }
 }
 #endif
 
@@ -122,6 +176,32 @@ QVariantMap QmlPlayerBridge::xboxKbm() const {
     };
 #else
     return QVariantMap{{"available", false}};
+#endif
+}
+
+QVariantList QmlPlayerBridge::xboxKbmLegend() const {
+#ifdef VEYRA_ENABLE_XBOX
+    return impl_->xboxKbmLegend;
+#else
+    return {};
+#endif
+}
+
+bool QmlPlayerBridge::xboxKbmLegendVisible() const {
+#ifdef VEYRA_ENABLE_XBOX
+    return impl_->xbox && impl_->xbox->kbmLegendVisible();
+#else
+    return false;
+#endif
+}
+
+void QmlPlayerBridge::setXboxKbmLegendVisible(bool visible) {
+#ifdef VEYRA_ENABLE_XBOX
+    if (!impl_->xbox || impl_->xbox->kbmLegendVisible() == visible) return;
+    impl_->xbox->set(QStringLiteral("kbmLegend"), visible);
+    emit xboxKbmChanged();
+#else
+    (void)visible;
 #endif
 }
 
@@ -175,14 +255,31 @@ void QmlPlayerBridge::xboxKbmCapture(bool on) {
     auto& i = *impl_;
     if (!i.xboxCapture) return;
     if (!on) {
+        // From the interface (a dialog opening): stay released until the picture is clicked again.
         i.xboxKbmWantCapture = false;
-        i.xboxCapture->capture(false);
+        i.xboxCapture->capture(false, "released by the interface");
         return;
     }
     if (!i.snapshot.xboxActive || !i.xboxKbmEnabled || !i.videoWindow) return;
     i.xboxCapture->setWindow(GetAncestor(i.videoWindow, GA_ROOT));
-    // The tick keeps trying until the window is in the foreground (right after connecting it may not be yet).
-    i.xboxKbmWantCapture = !i.xboxCapture->capture(true);
+    // Wanted from now on: if the window is not in front yet, tickXbox takes it once it is.
+    i.xboxKbmWantCapture = true;
+    i.xboxCapture->capture(true, "picture clicked");
+#else
+    (void)on;
+#endif
+}
+
+void QmlPlayerBridge::xboxKbmListen(bool on) {
+#ifdef VEYRA_ENABLE_XBOX
+    auto& i = *impl_;
+    if (!i.xboxCapture || !i.videoWindow) return;
+    if (on) {
+        i.xboxKbmWantCapture = false;
+        i.xboxCapture->capture(false, "controls screen");
+        i.xboxCapture->setWindow(GetAncestor(i.videoWindow, GA_ROOT));
+    }
+    i.xboxCapture->listen(on);
 #else
     (void)on;
 #endif
@@ -204,8 +301,15 @@ void QmlPlayerBridge::setupXbox() {
     auto& i = *impl_;
     i.xbox = std::make_unique<ui::XboxModel>();
     connect(i.xbox.get(), &ui::XboxModel::notice, this, &QmlPlayerBridge::notice);
+    // A profile saved from the controls screen while it is the stream's: use it right away.
+    connect(i.xbox.get(), &ui::XboxModel::kbmProfileSaved, this, [this](const QString&) {
+        auto& k = *impl_;
+        if (k.snapshot.xboxActive && k.xboxKbmEnabled) xboxKbmReload();
+        else if (k.xbox) { k.xboxKbmProfilePath = k.xbox->kbmProfilePath(); loadXboxKbmProfile(); emit xboxKbmChanged(); }
+    });
     i.xboxCapture = std::make_unique<ui::XboxInputCapture>(i.xboxKbm);
     auto* capture = i.xboxCapture.get();
+    capture->setOnInput([this] { if (impl_->snapshot.xboxActive) pumpXboxInput(false); });
     connect(capture, &ui::XboxInputCapture::capturedChanged, this, [this](bool) { emit xboxKbmChanged(); });
     connect(capture, &ui::XboxInputCapture::releaseRequested, this, [this] {
         impl_->xboxKbmWantCapture = false;
@@ -214,6 +318,12 @@ void QmlPlayerBridge::setupXbox() {
     connect(capture, &ui::XboxInputCapture::quitRequested, this, [this] { xboxDisconnect(); });
     connect(capture, &ui::XboxInputCapture::statsRequested, this, [this] { setMoonlightStatsVisible(!moonlightStatsVisible()); });
     connect(capture, &ui::XboxInputCapture::overlayRequested, this, [this] { setXboxKbmOverlay(!impl_->xboxKbmOverlay); });
+    connect(capture, &ui::XboxInputCapture::legendRequested, this, [this] { setXboxKbmLegendVisible(!xboxKbmLegendVisible()); });
+    connect(capture, &ui::XboxInputCapture::controlsRequested, this, [this] {
+        impl_->xboxKbmWantCapture = false;
+        emit xboxKbmControlsRequested();
+    });
+    connect(capture, &ui::XboxInputCapture::keyHeard, this, [this](const QString& name) { emit xboxKbmKeyHeard(name); });
     connect(capture, &ui::XboxInputCapture::reloadRequested, this, [this] { xboxKbmReload(); });
     connect(capture, &ui::XboxInputCapture::disableRequested, this, [this] {
         impl_->xboxKbmEnabled = false;
@@ -247,13 +357,14 @@ void QmlPlayerBridge::setupXbox() {
             k.xboxKbmEnabled = kbm;
             k.xboxKbmProfilePath = profilePath;
             k.xboxKbmLastSent = {};
+            k.xboxKbmLastPad = {};
             if (kbm) {
                 loadXboxKbmProfile();
                 if (!k.xboxKbmError.isEmpty()) emit notice(k.xboxKbmError, true);
-                k.xboxKbmWantCapture = true;   // taken by tickXbox once the picture is up
+                k.xboxKbmWantCapture = true;   // taken by tickXbox once the picture is up and the window is in front
             } else {
                 k.xboxKbmWantCapture = false;
-                k.xboxCapture->capture(false);
+                k.xboxCapture->capture(false, "keyboard and mouse off for this stream");
             }
             emit xboxKbmChanged();
 #ifdef VEYRA_HAS_PAD_READER
@@ -269,24 +380,12 @@ void QmlPlayerBridge::setupXbox() {
                         auto& m = *impl_;
                         if (!m.snapshot.xboxActive) {
                             m.xboxKbmWantCapture = false;
-                            if (m.xboxCapture) m.xboxCapture->capture(false);
+                            if (m.xboxCapture) m.xboxCapture->capture(false, "stream ended");
                             m.releasePad(Impl::PadXbox);
                             m.xboxTimer->stop();
                             return;
                         }
-                        const bool focused = QGuiApplication::focusWindow() != nullptr;
-                        remoteplay::ControllerState state;
-                        if (m.xboxPadForward) state = m.controller.poll(focused);
-                        if (m.xboxKbmEnabled && m.xboxCapture && m.xboxCapture->captured())
-                            state = xbox::kbm::merge(state, m.xboxKbm.state(ui::XboxInputCapture::nowUs()));
-                        m.engine.xboxController(state);
-                        if (m.xboxPadForward) m.controller.feedback(m.engine.xboxFeedback(), focused);
-                        m.xboxKbmLastSent = state;
-                        if (m.xboxKbmEnabled) {
-                            const QString layer = QString::fromStdString(m.xboxKbm.activeLayerName());
-                            if (layer != m.xboxKbmLayerShown) { m.xboxKbmLayerShown = layer; emit xboxKbmChanged(); }
-                        }
-                        if (m.xboxKbmOverlay && ++m.xboxKbmLiveTicks >= 8) { m.xboxKbmLiveTicks = 0; emit xboxKbmLiveChanged(); }
+                        pumpXboxInput(true);
                     });
                 }
                 k.xboxTimer->start(4);
@@ -312,7 +411,10 @@ void QmlPlayerBridge::tickXbox() {
         i.xboxWasActive = active;
         if (!active) {
             i.xboxKbmWantCapture = false;
-            if (i.xboxCapture) i.xboxCapture->capture(false);
+            if (i.xboxCapture) {
+                i.xboxCapture->capture(false, "stream ended");
+                i.xboxCapture->listen(false);
+            }
             i.xboxKbm.releaseAll();
             i.xboxKbmLastSent = {};
             emit xboxKbmChanged();
@@ -322,8 +424,16 @@ void QmlPlayerBridge::tickXbox() {
         i.xboxStatsTicks = 0;
         i.xbox->updateStream(true, s.xbox);
     }
-    // Take the keyboard and mouse as soon as the picture is up (and keep trying until the window is in front).
-    if (active && i.xboxKbmEnabled && i.xboxKbmWantCapture && s.xbox.state == source::XboxStats::State::Streaming) xboxKbmCapture(true);
+    // Take the keyboard and mouse once the picture is up, and again whenever the window comes back to
+    // the front (Alt+Tab away and back), unless the player released them (Ctrl+Alt+Shift+Z, a dialog).
+    if (active && i.xboxKbmEnabled && i.xboxKbmWantCapture && i.xboxCapture && !i.xboxCapture->captured()
+        && !i.xboxCapture->listening() && s.xbox.state == source::XboxStats::State::Streaming && i.videoWindow) {
+        const HWND top = GetAncestor(i.videoWindow, GA_ROOT);
+        if (GetForegroundWindow() == top) {
+            i.xboxCapture->setWindow(top);
+            i.xboxCapture->capture(true, "automatic");
+        }
+    }
 }
 #else
 void QmlPlayerBridge::tickXbox() {}

@@ -95,3 +95,5 @@ AudioSettingsDialog 1.0 AudioSettingsDialog.qml
 SavePresetDialog 1.0 SavePresetDialog.qml
 ManagePresetsDialog 1.0 ManagePresetsDialog.qml
 KbmOverlay 1.0 KbmOverlay.qml
+KbmLegend 1.0 KbmLegend.qml
+KbmControlsDialog 1.0 KbmControlsDialog.qml

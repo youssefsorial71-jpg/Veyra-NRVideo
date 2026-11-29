@@ -86,6 +86,7 @@ Profile sanitized(Profile p) {
     p.keyboard.wheelPulseMs = clampFinite(p.keyboard.wheelPulseMs, 10, 500, k.wheelPulseMs);
     if (p.layerNames.empty()) p.layerNames.push_back("Base");
     if (p.layerNames.size() > kMaxLayers) p.layerNames.resize(kMaxLayers);
+    p.labels.resize(p.layerNames.size());
     const auto layers = uint8_t(p.layerNames.size());
     std::erase_if(p.bindings, [layers](const Binding& b) {
         if (b.layer >= layers || b.output == Output::None || b.output >= Output::Count) return true;
@@ -220,6 +221,8 @@ void Mapper::releaseInputs() {
     samples_.clear();
     wheelRemainder_[0] = wheelRemainder_[1] = 0;
     lastSpeedX_ = lastSpeedY_ = 0;
+    lastMoveUs_ = 0;
+    moveIntervalUs_ = 0;
 }
 
 void Mapper::releaseAll() {
@@ -237,7 +240,7 @@ void Mapper::resolve(const Input& input, uint32_t mask, std::vector<const Bindin
     }
 }
 
-uint8_t Mapper::activeLayer() const {
+uint32_t Mapper::activeMask() const {
     // Hold layers are resolved against the base and toggled layers only (no chains of holds).
     uint32_t mask = baseMask();
     std::vector<const Binding*> found;
@@ -245,6 +248,11 @@ uint8_t Mapper::activeLayer() const {
         resolve(h.input, baseMask(), found);
         for (const auto* b : found) if (b->output == Output::LayerHold) mask |= 1u << b->arg;
     }
+    return mask;
+}
+
+uint8_t Mapper::activeLayer() const {
+    const uint32_t mask = activeMask();
     for (int layer = int(kMaxLayers) - 1; layer > 0; --layer)
         if (mask & (1u << layer)) return uint8_t(layer);
     return 0;
@@ -323,6 +331,12 @@ void Mapper::advancePulses(int64_t nowUs) {
 
 void Mapper::mouseMove(int dx, int dy, int64_t nowUs) {
     if (dx == 0 && dy == 0) return;
+    // The mouse's report interval while it keeps moving (a pause longer than 50 ms starts over).
+    if (lastMoveUs_ != 0 && nowUs > lastMoveUs_ && nowUs - lastMoveUs_ < 50000) {
+        const double gap = double(nowUs - lastMoveUs_);
+        moveIntervalUs_ = moveIntervalUs_ > 0 ? moveIntervalUs_ * 0.8 + gap * 0.2 : gap;
+    }
+    lastMoveUs_ = nowUs;
     samples_.push_back({nowUs, dx, dy});
     while (samples_.size() > kMaxSamples) samples_.pop_front();
 }
@@ -377,7 +391,7 @@ remoteplay::ControllerState Mapper::state(int64_t nowUs) {
     const Stick keysRight = digitalStick(axisFrom(dir[6], dir[7], lpw), axisFrom(dir[4], dir[5], lpw));
 
     // Mouse: the average speed over the window. With no movement for a window, the stick is centered.
-    const auto window = int64_t(profile_.mouse.windowMs * 1000.0);
+    const int64_t window = windowUs();
     while (!samples_.empty() && samples_.front().timeUs <= nowUs - window) samples_.pop_front();
     long sx = 0, sy = 0;
     for (const auto& sample : samples_) { sx += sample.dx; sy += sample.dy; }
@@ -392,6 +406,52 @@ remoteplay::ControllerState Mapper::state(int64_t nowUs) {
     s.rightX = toAxis(right.x);
     s.rightY = toAxis(right.y);
     return s;
+}
+
+int64_t Mapper::windowUs() const {
+    const double configured = profile_.mouse.windowMs * 1000.0;
+    // At least 1.6 report intervals of this mouse, at most 100 ms.
+    return int64_t(std::min(100000.0, std::max(configured, moveIntervalUs_ * 1.6)));
+}
+
+std::vector<Mapper::LegendRow> Mapper::legend() const {
+    static constexpr Output order[] = {
+        Output::A, Output::B, Output::X, Output::Y, Output::LeftBumper, Output::RightBumper,
+        Output::LeftTrigger, Output::RightTrigger, Output::LeftStickClick, Output::RightStickClick,
+        Output::View, Output::Menu, Output::Nexus,
+        Output::DpadUp, Output::DpadDown, Output::DpadLeft, Output::DpadRight,
+        Output::LeftStickUp, Output::LeftStickDown, Output::LeftStickLeft, Output::LeftStickRight,
+        Output::RightStickUp, Output::RightStickDown, Output::RightStickLeft, Output::RightStickRight,
+        Output::Walk, Output::LayerSet, Output::LayerToggle, Output::LayerHold,
+    };
+    const uint32_t mask = activeMask();
+    // Every distinct input the profile mentions, in file order.
+    std::vector<Input> inputs;
+    for (const auto& b : profile_.bindings)
+        if (std::find(inputs.begin(), inputs.end(), b.input) == inputs.end()) inputs.push_back(b.input);
+    std::vector<LegendRow> rows;
+    std::vector<const Binding*> found;
+    for (const Output o : order) {
+        const bool layered = o == Output::LayerSet || o == Output::LayerToggle || o == Output::LayerHold;
+        for (uint8_t arg = 0; arg < (layered ? uint8_t(profile_.layerNames.size()) : uint8_t(1)); ++arg) {
+            LegendRow row{o, arg, {}, {}};
+            for (const auto& input : inputs) {
+                resolve(input, mask, found);
+                for (const auto* b : found)
+                    if (b->output == o && (!layered || b->arg == arg)) { row.inputs.push_back(input); break; }
+            }
+            if (row.inputs.empty()) continue;
+            if (!layered) {
+                for (int layer = int(profile_.labels.size()) - 1; layer >= 0 && row.label.empty(); --layer) {
+                    if (!(mask & (1u << layer))) continue;
+                    const auto& map = profile_.labels[size_t(layer)];
+                    if (const auto it = map.find(o); it != map.end()) row.label = it->second;
+                }
+            }
+            rows.push_back(std::move(row));
+        }
+    }
+    return rows;
 }
 
 const char* outputName(Output output) {

@@ -785,6 +785,31 @@ Window {
         enabled: veyra.xbox && veyra.xbox.state.streaming === true && veyra.xboxKbm.enabled === true
         onActivated: veyra.xboxKbmReload()
     }
+    Shortcut {
+        sequence: "Ctrl+Alt+Shift+H"
+        enabled: veyra.xbox && veyra.xbox.state.streaming === true
+        onActivated: veyra.xboxKbmLegendVisible = !veyra.xboxKbmLegendVisible
+    }
+    Shortcut {
+        sequence: "Ctrl+Alt+Shift+C"
+        enabled: !!veyra.xbox && dialogs.dialog !== "xbox-controls"
+        onActivated: dialogs.open("xbox-controls")
+    }
+    Connections {
+        target: veyra
+        function onXboxKbmControlsRequested() { dialogs.open("xbox-controls") }
+    }
+    // Any dialog over an Xbox stream gives the keyboard and mouse back (click the picture to take them again).
+    Connections {
+        target: dialogs
+        function onDialogChanged() { if (dialogs.dialog !== "" && veyra.xboxKbm.captured === true) veyra.xboxKbmCapture(false) }
+    }
+    KbmLegend {
+        id: kbmLegend
+        x: 16
+        y: Math.max(root.fullscreen ? 16 : 52, parent.height - height - 120)
+        z: 90
+    }
     KbmOverlay {
         id: kbmOverlay
         x: parent.width - width - 16
